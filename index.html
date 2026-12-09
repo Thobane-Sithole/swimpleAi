@@ -1280,7 +1280,7 @@ vcCanvas.width=VC_SZ*VC_DPR;vcCanvas.height=VC_SZ*VC_DPR;
 const vctx=vcCanvas.getContext('2d');vctx.scale(VC_DPR,VC_DPR);
 const VX=VC_SZ/2,VY=VC_SZ/2;
 let vcOpen=false,vcState='idle',vcMuted=false,vcSecs=0,vcInt=null,vcRaf=null,vcACtx=null,vcAn=null,vcStream=null,vcRec=null,vcSimP=0;
-function setVcSt(s){vcState=s;vcSt.className='vc-st';const L={idle:'STANDBY',listening:'LISTENING…',processing:'THINKING…',speaking:'SPEAKING · TAP ORB TO INTERRUPT'};vcSt.textContent=L[s]||s.toUpperCase();if(s==='listening')vcSt.classList.add('listening');if(s==='processing'||s==='speaking')vcSt.classList.add('processing');}
+function setVcSt(s){vcState=s;vcSt.className='vc-st';const L={idle:'STANDBY',listening:'LISTENING… · TAP ORB TO SEND',processing:'THINKING…',speaking:'SPEAKING · TAP ORB TO INTERRUPT'};vcSt.textContent=L[s]||s.toUpperCase();if(s==='listening')vcSt.classList.add('listening');if(s==='processing'||s==='speaking')vcSt.classList.add('processing');}
 function vcDraw(){vcRaf=requestAnimationFrame(vcDraw);vctx.clearRect(0,0,VC_SZ,VC_SZ);const t=performance.now()/1000,isA=vcState!=='idle',isL=vcState==='listening',isSp=vcState==='speaking',isPr=vcState==='processing';const r3=76,op3=isA?.45:.18;vctx.save();vctx.translate(VX,VY);vctx.rotate(t*.18);vctx.setLineDash([2,10]);vctx.strokeStyle=`rgba(237,174,73,${op3})`;vctx.lineWidth=.8;vctx.beginPath();vctx.arc(0,0,r3,0,Math.PI*2);vctx.stroke();for(let i=0;i<30;i++){const a=(i/30)*Math.PI*2,lg=i%5===0;vctx.setLineDash([]);vctx.strokeStyle=`rgba(237,174,73,${lg?op3*1.5:op3*.5})`;vctx.lineWidth=lg?1.1:.5;vctx.beginPath();vctx.moveTo(Math.cos(a)*(r3-(lg?6:2)),Math.sin(a)*(r3-(lg?6:2)));vctx.lineTo(Math.cos(a)*(r3+(lg?6:2)),Math.sin(a)*(r3+(lg?6:2)));vctx.stroke();}vctx.restore();const r2=58,op2=isA?.6:.22;vctx.save();vctx.translate(VX,VY);vctx.rotate(-t*.28);vctx.setLineDash([]);vctx.lineWidth=1;for(let i=0;i<3;i++){const s=i*(Math.PI*2/3),alpha=isPr?op2*(.5+.5*Math.sin(t*4+i)):op2;vctx.strokeStyle=`rgba(237,174,73,${alpha})`;vctx.beginPath();vctx.arc(0,0,r2,s,s+Math.PI*.55);vctx.stroke();}vctx.restore();const r1=42,op1=isA?.7:.25;vctx.save();vctx.translate(VX,VY);vctx.rotate(t*.55);vctx.setLineDash([]);vctx.lineWidth=1.2;for(let i=0;i<4;i++){const alpha=isL?op1*(.6+.4*Math.sin(t*8+i*1.5)):op1;vctx.strokeStyle=`rgba(237,174,73,${alpha})`;vctx.beginPath();vctx.arc(0,0,r1,i*(Math.PI/2),i*(Math.PI/2)+Math.PI*.36);vctx.stroke();}vctx.restore();const wBase=46;if(isL&&vcAn){const fd=new Uint8Array(vcAn.frequencyBinCount);vcAn.getByteFrequencyData(fd);for(let i=0;i<Math.min(48,fd.length);i++){const angle=(i/48)*Math.PI*2-Math.PI/2,norm=fd[i]/255;vctx.strokeStyle=`rgba(237,174,73,${.3+.65*norm})`;vctx.lineWidth=1.8;vctx.beginPath();vctx.moveTo(VX+Math.cos(angle)*wBase,VY+Math.sin(angle)*wBase);vctx.lineTo(VX+Math.cos(angle)*(wBase+norm*26),VY+Math.sin(angle)*(wBase+norm*26));vctx.stroke();}}else if(isSp){vcSimP+=.04;for(let i=0;i<48;i++){const angle=(i/48)*Math.PI*2-Math.PI/2,wave=Math.sin(vcSimP*3.5+i*.22)*.55+.5,d=Math.sin(vcSimP*14+i*.9)*.12;vctx.strokeStyle=`rgba(237,174,73,${.25+.5*wave})`;vctx.lineWidth=1.8;vctx.beginPath();vctx.moveTo(VX+Math.cos(angle)*wBase,VY+Math.sin(angle)*wBase);vctx.lineTo(VX+Math.cos(angle)*(wBase+(wave+d)*20),VY+Math.sin(angle)*(wBase+(wave+d)*20));vctx.stroke();}}const breathe=1+(isL?.07:.03)*Math.sin(t*(isL?4:1.8)),orbR=28*breathe,intensity=isSp?1:isL?.92:isPr?.85:.7;const glow=vctx.createRadialGradient(VX,VY,0,VX,VY,orbR*3);glow.addColorStop(0,`rgba(237,174,73,${intensity*.18})`);glow.addColorStop(1,'rgba(237,174,73,0)');vctx.beginPath();vctx.arc(VX,VY,orbR*3,0,Math.PI*2);vctx.fillStyle=glow;vctx.fill();const grad=vctx.createRadialGradient(VX-orbR*.28,VY-orbR*.28,0,VX,VY,orbR);grad.addColorStop(0,`rgba(255,225,150,${intensity})`);grad.addColorStop(.45,`rgba(237,174,73,${intensity*.9})`);grad.addColorStop(1,`rgba(160,90,20,${intensity*.65})`);vctx.beginPath();vctx.arc(VX,VY,orbR,0,Math.PI*2);vctx.fillStyle=grad;vctx.fill();}
 function vcTick(){vcSecs++;const m=String(Math.floor(vcSecs/60)).padStart(2,'0'),s=String(vcSecs%60).padStart(2,'0');vcTimer.textContent=`${m}:${s}`;vcTimer.classList.add('active');}
 function vcLine(role,text){const d=document.createElement('div');d.className=`vtl ${role}`;d.innerHTML=`<span class="vw">${role==='user'?'You':'Swimple'}:</span><span>${esc(text)}</span>`;vcTr.appendChild(d);vcTr.scrollTop=vcTr.scrollHeight;return d;}
@@ -1292,8 +1292,8 @@ function vcReleaseAudio(){try{vcStream?.getTracks().forEach(t=>t.stop());}catch(
    sentences → it listens again only after it finishes speaking.
    Tap the orb or press Space while it talks to interrupt. */
 const VC_SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-let vcTurn=0,vcErrs=0;
-function vcStopRec(){const r=vcRec;vcRec=null;try{r?.abort();}catch(_){}}
+let vcTurn=0,vcErrs=0,vcFinishNow=null; // vcFinishNow: tap the orb while listening to send right away
+function vcStopRec(){const r=vcRec;vcRec=null;vcFinishNow=null;try{r?.abort();}catch(_){}}
 function vcSpeakable(t){return t.replace(/```[\s\S]*?```/g,' ').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/https?:\/\/\S+/g,'').replace(/^\s*[-•*]\s+/gm,'').replace(/[*_`#>|]/g,'').replace(/[→•📎◆◈🚀🐛👋🙌]/g,'').replace(/\s+/g,' ').trim();}
 /* Speak sentence by sentence (Chrome cuts off long utterances); resolves when done or interrupted. */
 function vcSay(text){return new Promise(res=>{
@@ -1304,28 +1304,43 @@ function vcSay(text){return new Promise(res=>{
     const u=new SpeechSynthesisUtterance(parts[i++]);if(v)u.voice=v;u.lang=v?.lang||'en-US';u.rate=1.03;
     u.onend=next;u.onerror=()=>res();synth.speak(u);};
   next();});}
-const VC_PAUSE_MS=3000; // reply once you've been quiet this long
-/* Listen continuously; when no new words arrive for VC_PAUSE_MS, send what was said. */
+const VC_PAUSE_MS=3000;     // reply once your words haven't changed for this long
+const VC_MAX_TURN_MS=30000; // and never listen to one turn for longer than this
+/* Listen continuously; when the transcript stops changing for VC_PAUSE_MS, send it.
+   Browsers often re-send the same words (noise, punctuation, interim->final), so only
+   a real change in the words restarts the countdown. */
 function vcListen(){
   if(!vcOpen||vcMuted)return;
   vcStopRec();
   const r=new VC_SR();vcRec=r;r.continuous=true;r.interimResults=true;r.maxAlternatives=1;
   r.lang=(navigator.language||'').toLowerCase().startsWith('en')?navigator.language:'en-US';
-  let said='',live=null,pause=null,finished=false;
+  let said='',norm='',live=null,finished=false,lastChange=0,firstWord=0;
+  const words=t=>t.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu,'').replace(/\s+/g,' ').trim();
   setVcSt('listening');
   const finish=()=>{
-    if(finished||vcRec!==r)return;finished=true;clearTimeout(pause);
-    vcRec=null;try{r.abort();}catch(_){}
+    if(finished)return;finished=true;clearInterval(tick);if(vcFinishNow===finish)vcFinishNow=null;
+    if(vcRec===r){vcRec=null;try{r.abort();}catch(_){}}
     if(live)live.classList.remove('interim');
+    if(!vcOpen)return;
     const q=said.trim();
-    if(q&&vcOpen)vcAsk(q);else if(vcOpen)vcListen();};
+    if(q)vcAsk(q);else vcListen();};
+  vcFinishNow=finish;
+  const tick=setInterval(()=>{
+    if(finished||!vcOpen||vcRec!==r){clearInterval(tick);if(vcFinishNow===finish)vcFinishNow=null;return;}
+    if(!said)return;
+    const now=Date.now(),quiet=now-lastChange;
+    if(quiet>=VC_PAUSE_MS||now-firstWord>=VC_MAX_TURN_MS){finish();return;}
+    if(quiet>=1000)vcSt.textContent=`SENDING IN ${Math.ceil((VC_PAUSE_MS-quiet)/1000)}…`;
+    else if(vcState==='listening'&&!vcSt.textContent.startsWith('LISTENING'))setVcSt('listening');
+  },200);
   r.onresult=e=>{vcErrs=0;let t='';
     for(let j=0;j<e.results.length;j++)t+=e.results[j][0].transcript;
     t=t.replace(/\s+/g,' ').trim();if(!t)return;
     said=t;
     if(!live){live=vcLine('user',t);live.classList.add('interim');}else live.lastChild.textContent=t;
     vcTr.scrollTop=vcTr.scrollHeight;
-    clearTimeout(pause);pause=setTimeout(finish,VC_PAUSE_MS);};
+    const n=words(t);
+    if(n!==norm){norm=n;lastChange=Date.now();if(!firstWord)firstWord=lastChange;}};
   r.onerror=e=>{
     if(e.error==='no-speech'||e.error==='aborted')return;
     vcErrs++;
@@ -1335,10 +1350,11 @@ function vcListen(){
   r.onend=()=>{
     if(finished||vcRec!==r)return;
     if(said.trim()){finish();return;}           // browser stopped by itself mid-sentence
-    vcRec=null;if(!vcOpen)return;
+    vcRec=null;finished=true;clearInterval(tick);if(vcFinishNow===finish)vcFinishNow=null;
+    if(!vcOpen)return;
     if(vcErrs>=3){setVcSt('idle');vcSt.textContent='TAP THE ORB TO RETRY';return;}
     setTimeout(()=>{if(vcOpen&&!vcRec&&vcState==='listening')vcListen();},vcErrs?800:120);};
-  try{r.start();}catch(_){vcRec=null;setTimeout(()=>{if(vcOpen&&!vcRec)vcListen();},300);}
+  try{r.start();}catch(_){vcRec=null;finished=true;clearInterval(tick);setTimeout(()=>{if(vcOpen&&!vcRec)vcListen();},300);}
 }
 /* Ask Claude with a streamed reply and speak each sentence the moment it is complete. */
 async function vcAsk(q){
@@ -1395,6 +1411,7 @@ async function vcAsk(q){
 function vcInterrupt(){
   if(!vcOpen||vcPop.classList.contains('phone'))return;
   if(vcState==='speaking'){vcTurn++;synth?.cancel();setMainState('idle');vcListen();}
+  else if(vcState==='listening'&&vcFinishNow)vcFinishNow();
   else if(vcState==='idle'&&vcErrs>=3){vcErrs=0;vcListen();}
 }
 vcCanvas.addEventListener('click',vcInterrupt);

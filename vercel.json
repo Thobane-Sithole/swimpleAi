@@ -13,6 +13,11 @@
       "memory": 1024,
       "maxDuration": 60,
       "includeFiles": "{knowledge_base,templates}/**"
+    },
+    "api/voice.js": {
+      "memory": 1024,
+      "maxDuration": 30,
+      "includeFiles": "{knowledge_base,templates}/**"
     }
   }
 }

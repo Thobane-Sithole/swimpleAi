@@ -9,3 +9,5 @@ numpy>=1.24.0
 
 # Telegram bot
 python-telegram-bot>=21.0
+faster-whisper>=1.1   # Telegram voice notes: local speech-to-text (free)
+edge-tts>=7.0         # Telegram voice notes: spoken replies (free)

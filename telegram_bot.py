@@ -17,6 +17,9 @@ Commands:
   /tickets  — switch to Ticket Builder
   /reset    — clear this chat's conversation history
   /whoami   — show your Telegram user ID (for TELEGRAM_ALLOWED_USERS)
+
+Voice: send a voice note and Swimple replies in text and as a voice note
+(free: local Whisper speech-to-text + edge-tts voices, see telegram_voice.py).
 """
 
 from __future__ import annotations
@@ -39,6 +42,12 @@ from telegram.ext import (
 # Importing these loads .env into os.environ and gives us the shared logic.
 import why_oracle
 import ticket_builder
+
+try:  # voice notes are optional: the bot still runs without these packages
+    import telegram_voice
+except ImportError as _exc:  # pragma: no cover
+    telegram_voice = None
+    _VOICE_IMPORT_ERROR = str(_exc)
 
 logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO
@@ -116,11 +125,11 @@ def _split(text: str, limit: int = TELEGRAM_LIMIT) -> list[str]:
     return chunks
 
 
-async def _keep_typing(chat, stop: asyncio.Event) -> None:
+async def _keep_typing(chat, stop: asyncio.Event, action: str = ChatAction.TYPING) -> None:
     """Telegram's 'typing…' indicator lasts ~5s; refresh it until stopped."""
     while not stop.is_set():
         try:
-            await chat.send_action(ChatAction.TYPING)
+            await chat.send_action(action)
         except Exception:
             pass
         try:
@@ -144,6 +153,7 @@ HELP = (
     "👋 Swimple — Dev Productivity AI\n\n"
     "◆ /oracle — ask me anything: IT, the codebase, or general questions\n"
     "◈ /tickets — paste meeting notes or a bug report, get structured tickets\n"
+    "🎙 Send a voice note and I'll answer out loud\n"
     "/reset — clear the conversation\n\n"
     "Current mode: {mode}. Just send a message to start."
 )
@@ -196,9 +206,13 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     text = (update.message.text or "").strip()
-    if not text:
-        return
+    if text:
+        await _answer(update, context, text)
 
+
+async def _answer(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str,
+                  action: str = ChatAction.TYPING) -> str | None:
+    """Ask Claude, send the reply as text, and return it (None on error)."""
     state = _chat_state(context)
     mode = state["mode"]
     history: list[dict] = state["history"][mode]
@@ -213,14 +227,14 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     history.append({"role": "user", "content": text})
 
     stop = asyncio.Event()
-    typing = asyncio.create_task(_keep_typing(update.effective_chat, stop))
+    typing = asyncio.create_task(_keep_typing(update.effective_chat, stop, action))
     try:
         answer = await _ask_claude(system, history)
     except anthropic.APIError as exc:
         history.pop()
         log.exception("Claude API error")
         await update.message.reply_text(f"⚠️ Claude API error: {exc.__class__.__name__}. Try again shortly.")
-        return
+        return None
     finally:
         stop.set()
         await typing
@@ -231,6 +245,46 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     for chunk in _split(answer):
         await update.message.reply_text(chunk)
+    return answer
+
+
+async def on_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Voice note in -> transcript, text answer and spoken answer out."""
+    if not _is_allowed(update):
+        await update.message.reply_text("Sorry, you're not authorised to use this bot.")
+        return
+    if telegram_voice is None:
+        await update.message.reply_text("🎙 Voice notes aren't set up on this bot yet. Type your question instead.")
+        return
+
+    msg = update.message
+    media = msg.voice or msg.audio
+    if media.duration and media.duration > 300:
+        await msg.reply_text("🎙 That's a long one. Please keep voice notes under 5 minutes.")
+        return
+
+    await update.effective_chat.send_action(ChatAction.TYPING)
+    try:
+        audio = bytes(await (await media.get_file()).download_as_bytearray())
+        text = await asyncio.to_thread(telegram_voice.transcribe, audio)
+    except Exception:
+        log.exception("Transcription failed")
+        await msg.reply_text("⚠️ I couldn't make out that voice note. Try again, or type it.")
+        return
+    if not text:
+        await msg.reply_text("🎙 I didn't catch anything. Try again a bit closer to the mic.")
+        return
+
+    await msg.reply_text(f"🎙 You said: {text}")
+    answer = await _answer(update, context, text, action=ChatAction.RECORD_VOICE)
+    if not answer:
+        return
+    try:
+        await update.effective_chat.send_action(ChatAction.UPLOAD_VOICE)
+        ogg = await telegram_voice.synthesize(telegram_voice.speakable(answer))
+        await msg.reply_voice(ogg)
+    except Exception:
+        log.exception("Text-to-speech failed")  # the text answer was already sent
 
 
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -255,11 +309,17 @@ def run() -> None:
     app.add_handler(CommandHandler("reset", cmd_reset))
     app.add_handler(CommandHandler("whoami", cmd_whoami))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
+    app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, on_voice))
     app.add_error_handler(on_error)
 
     mode = "Neo4j" if NEO4J_DRIVER else "flat-file knowledge base"
     access = f"{len(ALLOWED_USERS)} allowed user(s)" if ALLOWED_USERS else "open to anyone"
     log.info("Swimple Telegram bot starting (%s, %s, model=%s)", mode, access, MODEL)
+    if telegram_voice is None:
+        log.warning("Voice notes off (%s). pip install faster-whisper edge-tts", _VOICE_IMPORT_ERROR)
+    else:
+        log.info("Voice notes on: loading Whisper '%s' model…", telegram_voice.WHISPER_MODEL)
+        telegram_voice.warm_up()
     try:
         app.run_polling(allowed_updates=Update.ALL_TYPES)
     finally:

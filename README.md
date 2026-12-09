@@ -149,6 +149,8 @@ npm start          # http://localhost:8080 — reads ANTHROPIC_API_KEY (and opti
 | `/reset` | Clear this chat's history |
 | `/whoami` | Show your Telegram user ID (for `TELEGRAM_ALLOWED_USERS`) |
 
+**Voice notes:** send the bot a voice note and it replies with the transcript, a text answer and a spoken voice note. It's free: speech-to-text runs locally with faster-whisper (the model downloads once, about 150 MB) and replies are spoken with edge-tts. Optional `.env` settings: `SWIMPLE_WHISPER_MODEL` (`tiny`/`base`/`small`), `SWIMPLE_WHISPER_LANGUAGE` (default `en`, or `auto`), `SWIMPLE_TTS_VOICE` (any `edge-tts --list-voices` name).
+
 The bot uses long polling, so it runs anywhere with outbound internet — no public URL or webhook needed. It keeps running only while the process is up; for 24/7 use, run it on a server or VM. Set `TELEGRAM_ALLOWED_USERS` so strangers can't spend your Anthropic credits.
 
 ---

@@ -34,16 +34,29 @@ export default async function handler(req, res) {
   const host = req.headers['x-forwarded-host'] || req.headers.host;
   const voiceUrl = `${proto}://${host}/api/voice`;
 
-  try {
-    const twilio = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Calls.json`, {
+  const createCall = async params => {
+    const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Calls.json`, {
       method: 'POST',
       headers: {
         Authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64'),
         'Content-Type': 'application/x-www-form-urlencoded',
       },
-      body: new URLSearchParams({ To: to, From: from, Url: voiceUrl, Method: 'POST' }),
+      body: new URLSearchParams(params),
     });
-    const data = await twilio.json().catch(() => ({}));
+    return { twilio: r, data: await r.json().catch(() => ({})) };
+  };
+
+  try {
+    let { twilio, data } = await createCall({ To: to, From: from, Url: voiceUrl, Method: 'POST' });
+    // Trial accounts may not pass their own Url (only Twilio's sample ones) but do
+    // allow custom TwiML, so hand Twilio a <Redirect> to the same voice endpoint.
+    if (!twilio.ok && /trial/i.test(data?.message || '')) {
+      const twiml = `<Response><Redirect method="POST">${voiceUrl.replace(/&/g, '&amp;')}</Redirect></Response>`;
+      ({ twilio, data } = await createCall({ To: to, From: from, Twiml: twiml }));
+      if (!twilio.ok && /trial/i.test(data?.message || '')) {
+        ({ twilio, data } = await createCall({ To: to, Twiml: twiml }));
+      }
+    }
     if (!twilio.ok) {
       console.error('Twilio call error:', twilio.status, data?.code, data?.message);
       return res.status(502).json({ error: data?.message || `Twilio error ${twilio.status}` });

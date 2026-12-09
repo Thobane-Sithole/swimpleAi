@@ -53,8 +53,20 @@ http.createServer(async (req, res) => {
     req.on('data', chunk => { body += chunk; });
     req.on('end', async () => {
       try {
-        const { messages, agent, doc, channel } = JSON.parse(body || '{}');
-        const reply = await chatReply({ messages, agent, doc, channel: channel === 'voice' ? 'voice' : 'web' });
+        const { messages, agent, doc, channel, stream } = JSON.parse(body || '{}');
+        const input = { messages, agent, doc, channel: channel === 'voice' ? 'voice' : 'web' };
+        if (stream) {   // NDJSON, same as api/chat.js
+          res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-cache' });
+          try {
+            const reply = await chatReply({ ...input, onText: t => res.write(JSON.stringify({ t }) + '\n') });
+            res.end(JSON.stringify({ done: true, reply }) + '\n');
+          } catch (e) {
+            console.error('Chat error:', e.message);
+            res.end(JSON.stringify({ error: e.message }) + '\n');
+          }
+          return;
+        }
+        const reply = await chatReply(input);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ reply }));
       } catch (e) {

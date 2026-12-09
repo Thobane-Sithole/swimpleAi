@@ -1197,10 +1197,13 @@ async function streamText(id,text){
   bubble.innerHTML=fmt(built);
 }
 /* Ask Claude via /api/chat (api/chat.js on Vercel, server.js locally). */
-async function aiReply(channel){
+function chatBody(channel){
   const history=msgs.filter(m=>(m.role==='user'||m.role==='ai')&&!m.thinking&&m.content)
     .map(m=>({role:m.role==='user'?'user':'assistant',content:m.content}));
-  const body={messages:history,agent,channel,doc:DocCtx.loaded()?{name:DocCtx.filename,text:DocCtx.raw}:undefined};
+  return {messages:history,agent,channel,doc:DocCtx.loaded()?{name:DocCtx.filename,text:DocCtx.raw}:undefined};
+}
+async function aiReply(channel){
+  const body=chatBody(channel);
   const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const data=await res.json().catch(()=>({}));
   if(!res.ok||!data.reply)throw new Error(data.error||`HTTP ${res.status}`);
@@ -1301,18 +1304,28 @@ function vcSay(text){return new Promise(res=>{
     const u=new SpeechSynthesisUtterance(parts[i++]);if(v)u.voice=v;u.lang=v?.lang||'en-US';u.rate=1.03;
     u.onend=next;u.onerror=()=>res();synth.speak(u);};
   next();});}
+const VC_PAUSE_MS=3000; // reply once you've been quiet this long
+/* Listen continuously; when no new words arrive for VC_PAUSE_MS, send what was said. */
 function vcListen(){
   if(!vcOpen||vcMuted)return;
   vcStopRec();
-  const r=new VC_SR();vcRec=r;r.continuous=false;r.interimResults=true;r.maxAlternatives=1;
+  const r=new VC_SR();vcRec=r;r.continuous=true;r.interimResults=true;r.maxAlternatives=1;
   r.lang=(navigator.language||'').toLowerCase().startsWith('en')?navigator.language:'en-US';
-  let finalT='',interimT='',live=null;
+  let said='',live=null,pause=null,finished=false;
   setVcSt('listening');
-  r.onresult=e=>{vcErrs=0;finalT='';interimT='';
-    for(let j=0;j<e.results.length;j++){const t=e.results[j][0].transcript;if(e.results[j].isFinal)finalT+=t;else interimT+=t;}
-    const shown=(finalT+interimT).trim();if(!shown)return;
-    if(!live){live=vcLine('user',shown);live.classList.add('interim');}else live.lastChild.textContent=shown;
-    vcTr.scrollTop=vcTr.scrollHeight;};
+  const finish=()=>{
+    if(finished||vcRec!==r)return;finished=true;clearTimeout(pause);
+    vcRec=null;try{r.abort();}catch(_){}
+    if(live)live.classList.remove('interim');
+    const q=said.trim();
+    if(q&&vcOpen)vcAsk(q);else if(vcOpen)vcListen();};
+  r.onresult=e=>{vcErrs=0;let t='';
+    for(let j=0;j<e.results.length;j++)t+=e.results[j][0].transcript;
+    t=t.replace(/\s+/g,' ').trim();if(!t)return;
+    said=t;
+    if(!live){live=vcLine('user',t);live.classList.add('interim');}else live.lastChild.textContent=t;
+    vcTr.scrollTop=vcTr.scrollHeight;
+    clearTimeout(pause);pause=setTimeout(finish,VC_PAUSE_MS);};
   r.onerror=e=>{
     if(e.error==='no-speech'||e.error==='aborted')return;
     vcErrs++;
@@ -1320,24 +1333,63 @@ function vcListen(){
     else if(e.error==='network')vcLine('ai','⚠ Speech recognition needs an internet connection.');
     else if(e.error==='audio-capture')vcLine('ai','⚠ No microphone found.');};
   r.onend=()=>{
-    if(vcRec!==r)return;vcRec=null;if(!vcOpen)return;
-    if(live)live.classList.remove('interim');
-    const q=(finalT||interimT).trim();
-    if(q){vcAsk(q);return;}
+    if(finished||vcRec!==r)return;
+    if(said.trim()){finish();return;}           // browser stopped by itself mid-sentence
+    vcRec=null;if(!vcOpen)return;
     if(vcErrs>=3){setVcSt('idle');vcSt.textContent='TAP THE ORB TO RETRY';return;}
     setTimeout(()=>{if(vcOpen&&!vcRec&&vcState==='listening')vcListen();},vcErrs?800:120);};
   try{r.start();}catch(_){vcRec=null;setTimeout(()=>{if(vcOpen&&!vcRec)vcListen();},300);}
 }
+/* Ask Claude with a streamed reply and speak each sentence the moment it is complete. */
 async function vcAsk(q){
   const turn=++vcTurn;setVcSt('processing');
-  const resp=await sendMsg(q,{speak:false,channel:'voice'});
-  if(!vcOpen||turn!==vcTurn)return;
-  if(!resp){vcListen();return;}
-  const said=vcSpeakable(resp);
-  vcLine('ai',said.length>260?said.slice(0,260)+'…':said);
-  setVcSt('speaking');setMainState('speaking');
-  await vcSay(said);
-  setMainState('idle');
+  if(streaming){vcListen();return;}
+  streaming=true;sendBtn.disabled=true;setMainState('thinking');
+  msgs.push({role:'user',content:q,id:uid()});renderMsg(msgs[msgs.length-1]);
+  const body=chatBody('voice');body.stream=true;
+  const aiMsg={role:'ai',content:'',id:uid(),thinking:true};msgs.push(aiMsg);renderMsg(aiMsg);
+  const bubble=()=>messages.querySelector(`[data-id="${aiMsg.id}"] [data-bubble]`);
+  const voice=bestVoice();let pending=0,buf='',full='',line=null,streamDone=false,doneSpeaking;
+  const allSpoken=new Promise(r=>doneSpeaking=r);
+  const check=()=>{if(streamDone&&pending<=0)doneSpeaking();};
+  const say=s=>{
+    if(turn!==vcTurn)return;s=vcSpeakable(s);if(!s)return;
+    if(line)line.lastChild.textContent+=' '+s;else line=vcLine('ai',s);
+    vcTr.scrollTop=vcTr.scrollHeight;
+    if(!voiceOn||!synth){setVcSt('speaking');return;}
+    pending++;const u=new SpeechSynthesisUtterance(s);if(voice)u.voice=voice;u.lang=voice?.lang||'en-US';u.rate=1.03;
+    u.onstart=()=>{if(turn===vcTurn){setVcSt('speaking');setMainState('speaking');}};
+    u.onend=u.onerror=()=>{pending--;check();};
+    synth.speak(u);};
+  const flush=all=>{let m;
+    while((m=buf.match(/^([\s\S]*?[.!?]+["')\]]*)\s+/))){say(m[1]);buf=buf.slice(m[0].length);}
+    if(all&&buf.trim()){say(buf);buf='';}};
+  try{
+    const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!res.ok||!res.body)throw new Error(`HTTP ${res.status}`);
+    const reader=res.body.getReader(),dec=new TextDecoder();let rest='',reply='';
+    for(;;){
+      const {value,done}=await reader.read();if(done)break;
+      if(turn!==vcTurn){reader.cancel().catch(()=>{});break;}
+      rest+=dec.decode(value,{stream:true});let i;
+      while((i=rest.indexOf('\n'))>=0){
+        const ln=rest.slice(0,i);rest=rest.slice(i+1);if(!ln.trim())continue;
+        const ev=JSON.parse(ln);
+        if(ev.t){full+=ev.t;buf+=ev.t;flush(false);const b=bubble();if(b){b.innerHTML=fmt(full);scrollB();}}
+        else if(ev.done)reply=ev.reply||'';
+        else if(ev.error)throw new Error(ev.error);}}
+    flush(true);
+    aiMsg.content=reply||full;
+  }catch(e){
+    console.warn('Voice reply failed:',e.message);
+    aiMsg.content=full||"Sorry, I couldn't get an answer just then. Please try again.";
+    if(!full)say(aiMsg.content);
+  }
+  aiMsg.thinking=false;const b=bubble();if(b)b.innerHTML=fmt(aiMsg.content);
+  streaming=false;updateSend();
+  streamDone=true;check();
+  await allSpoken;
+  if(turn===vcTurn)setMainState('idle');
   if(vcOpen&&turn===vcTurn)vcListen();
 }
 function vcInterrupt(){

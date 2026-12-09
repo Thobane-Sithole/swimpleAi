@@ -53,8 +53,8 @@ http.createServer(async (req, res) => {
     req.on('data', chunk => { body += chunk; });
     req.on('end', async () => {
       try {
-        const { messages, agent, doc } = JSON.parse(body || '{}');
-        const reply = await chatReply({ messages, agent, doc });
+        const { messages, agent, doc, channel } = JSON.parse(body || '{}');
+        const reply = await chatReply({ messages, agent, doc, channel: channel === 'voice' ? 'voice' : 'web' });
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ reply }));
       } catch (e) {

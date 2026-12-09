@@ -203,6 +203,8 @@ button:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 #vcCallMe{padding:11px;border-radius:12px;border:none;background:var(--ac);color:#111;font:inherit;font-weight:700;font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px}
 #vcCallMe:disabled{opacity:.6;cursor:default}
 .vc-link{background:none;border:none;color:var(--t2);font:inherit;font-size:12px;cursor:pointer;text-decoration:underline;padding:2px}
+.vc-pop.phone #vcToPhone{display:none}
+.vtl.interim span{opacity:.55;font-style:italic}
 .vtl{margin-bottom:3px}.vtl:last-child{margin-bottom:0}
 .vtl .vw{font-weight:600;margin-right:5px}.vtl.user .vw{color:var(--t2)}.vtl.ai .vw{color:var(--ac)}
 .vtl span{color:var(--t1)}
@@ -401,8 +403,9 @@ button:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
   <form class="vc-phone" id="vcPhone" autocomplete="on">
     <input id="vcNum" type="tel" inputmode="tel" autocomplete="tel" placeholder="+27 63 123 4567" aria-label="Your phone number">
     <button type="submit" id="vcCallMe"><i class="bi bi-telephone-outbound-fill"></i> Call me</button>
-    <button type="button" class="vc-link" id="vcInBrowser">Talk in the browser instead</button>
+    <button type="button" class="vc-link" id="vcInBrowser">Back to live call in the browser</button>
   </form>
+  <button type="button" class="vc-link" id="vcToPhone">Call my phone instead</button>
   <div class="vc-tr" id="vcTr"><div class="vtl ai"><span class="vw">Swimple:</span><span>Ask me anything — I'm listening.</span></div></div>
   <div class="vc-ctrls">
     <div class="vc-cbtn">
@@ -1054,6 +1057,7 @@ function setMainState(s){
 /* ══ TTS — Groq Orpheus with browser fallback ══ */
 let currentAudio=null;
 const GROQ_VOICE='autumn';
+let ttsDown=false; // after one /api/tts failure, use the browser voice straight away
 
 function stopSpeaking(){
   if(currentAudio){currentAudio.pause();currentAudio=null;}
@@ -1115,7 +1119,7 @@ async function speakText(raw){
   stopSpeaking();
   const clean=raw.replace(/\*\*(.+?)\*\*/g,'$1').replace(/`([^`]+)`/g,'$1').replace(/[→•📎◆◈🚀🐛👋🙌]/g,'').replace(/<br>/g,' ').replace(/\s{2,}/g,' ').trim();
   // Try Groq Orpheus when served over HTTP
-  if(location.protocol==='http:'||location.protocol==='https:'){
+  if(!ttsDown&&(location.protocol==='http:'||location.protocol==='https:')){
     try{
       markSpeaking();
       const res=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:clean,voice:GROQ_VOICE})});
@@ -1131,7 +1135,7 @@ async function speakText(raw){
       await audio.play();
       return;
     }catch(e){
-      console.warn('Groq TTS failed — falling back to browser voice.',e.message);
+      ttsDown=true;console.warn('Groq TTS failed — falling back to browser voice.',e.message);
       setVoiceTag('BROWSER','amber');
       stopSpeaking();
     }
@@ -1193,28 +1197,29 @@ async function streamText(id,text){
   bubble.innerHTML=fmt(built);
 }
 /* Ask Claude via /api/chat (api/chat.js on Vercel, server.js locally). */
-async function aiReply(){
+async function aiReply(channel){
   const history=msgs.filter(m=>(m.role==='user'||m.role==='ai')&&!m.thinking&&m.content)
     .map(m=>({role:m.role==='user'?'user':'assistant',content:m.content}));
-  const body={messages:history,agent,doc:DocCtx.loaded()?{name:DocCtx.filename,text:DocCtx.raw}:undefined};
+  const body={messages:history,agent,channel,doc:DocCtx.loaded()?{name:DocCtx.filename,text:DocCtx.raw}:undefined};
   const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const data=await res.json().catch(()=>({}));
   if(!res.ok||!data.reply)throw new Error(data.error||`HTTP ${res.status}`);
   return data.reply;
 }
-async function sendMsg(text){
+/* opts.channel 'voice' = short spoken-style replies; opts.speak false = caller handles speech */
+async function sendMsg(text,opts={}){
   text=text.trim();if(!text||streaming)return '';streaming=true;sendBtn.disabled=true;setMainState('thinking');
   const id1=uid();msgs.push({role:'user',content:text,id:id1});renderMsg(msgs[msgs.length-1]);
   const id2=uid();const aiMsg={role:'ai',content:'',id:id2,thinking:true};msgs.push(aiMsg);renderMsg(aiMsg);
   let resp='';
   if(location.protocol==='http:'||location.protocol==='https:'){
-    try{resp=await aiReply();}
+    try{resp=await aiReply(opts.channel);}
     catch(e){console.warn('AI chat unavailable — using built-in replies.',e.message);}
   }
   if(!resp){await sleep(!!personality(text)?260:480+Math.random()*360);resp=pick(text);}
   aiMsg.thinking=false;aiMsg.content=resp;
   await streamText(id2,resp);
-  if(voiceOn)speakText(resp);else setMainState('idle');
+  if(voiceOn&&opts.speak!==false)speakText(resp);else if(opts.speak!==false)setMainState('idle');
   streaming=false;updateSend();
   return resp;
 }
@@ -1272,31 +1277,116 @@ vcCanvas.width=VC_SZ*VC_DPR;vcCanvas.height=VC_SZ*VC_DPR;
 const vctx=vcCanvas.getContext('2d');vctx.scale(VC_DPR,VC_DPR);
 const VX=VC_SZ/2,VY=VC_SZ/2;
 let vcOpen=false,vcState='idle',vcMuted=false,vcSecs=0,vcInt=null,vcRaf=null,vcACtx=null,vcAn=null,vcStream=null,vcRec=null,vcSimP=0;
-function setVcSt(s){vcState=s;vcSt.className='vc-st';const L={idle:'STANDBY',listening:'LISTENING…',processing:'THINKING…',speaking:'RESPONDING…'};vcSt.textContent=L[s]||s.toUpperCase();if(s==='listening')vcSt.classList.add('listening');if(s==='processing'||s==='speaking')vcSt.classList.add('processing');}
+function setVcSt(s){vcState=s;vcSt.className='vc-st';const L={idle:'STANDBY',listening:'LISTENING…',processing:'THINKING…',speaking:'SPEAKING · TAP ORB TO INTERRUPT'};vcSt.textContent=L[s]||s.toUpperCase();if(s==='listening')vcSt.classList.add('listening');if(s==='processing'||s==='speaking')vcSt.classList.add('processing');}
 function vcDraw(){vcRaf=requestAnimationFrame(vcDraw);vctx.clearRect(0,0,VC_SZ,VC_SZ);const t=performance.now()/1000,isA=vcState!=='idle',isL=vcState==='listening',isSp=vcState==='speaking',isPr=vcState==='processing';const r3=76,op3=isA?.45:.18;vctx.save();vctx.translate(VX,VY);vctx.rotate(t*.18);vctx.setLineDash([2,10]);vctx.strokeStyle=`rgba(237,174,73,${op3})`;vctx.lineWidth=.8;vctx.beginPath();vctx.arc(0,0,r3,0,Math.PI*2);vctx.stroke();for(let i=0;i<30;i++){const a=(i/30)*Math.PI*2,lg=i%5===0;vctx.setLineDash([]);vctx.strokeStyle=`rgba(237,174,73,${lg?op3*1.5:op3*.5})`;vctx.lineWidth=lg?1.1:.5;vctx.beginPath();vctx.moveTo(Math.cos(a)*(r3-(lg?6:2)),Math.sin(a)*(r3-(lg?6:2)));vctx.lineTo(Math.cos(a)*(r3+(lg?6:2)),Math.sin(a)*(r3+(lg?6:2)));vctx.stroke();}vctx.restore();const r2=58,op2=isA?.6:.22;vctx.save();vctx.translate(VX,VY);vctx.rotate(-t*.28);vctx.setLineDash([]);vctx.lineWidth=1;for(let i=0;i<3;i++){const s=i*(Math.PI*2/3),alpha=isPr?op2*(.5+.5*Math.sin(t*4+i)):op2;vctx.strokeStyle=`rgba(237,174,73,${alpha})`;vctx.beginPath();vctx.arc(0,0,r2,s,s+Math.PI*.55);vctx.stroke();}vctx.restore();const r1=42,op1=isA?.7:.25;vctx.save();vctx.translate(VX,VY);vctx.rotate(t*.55);vctx.setLineDash([]);vctx.lineWidth=1.2;for(let i=0;i<4;i++){const alpha=isL?op1*(.6+.4*Math.sin(t*8+i*1.5)):op1;vctx.strokeStyle=`rgba(237,174,73,${alpha})`;vctx.beginPath();vctx.arc(0,0,r1,i*(Math.PI/2),i*(Math.PI/2)+Math.PI*.36);vctx.stroke();}vctx.restore();const wBase=46;if(isL&&vcAn){const fd=new Uint8Array(vcAn.frequencyBinCount);vcAn.getByteFrequencyData(fd);for(let i=0;i<Math.min(48,fd.length);i++){const angle=(i/48)*Math.PI*2-Math.PI/2,norm=fd[i]/255;vctx.strokeStyle=`rgba(237,174,73,${.3+.65*norm})`;vctx.lineWidth=1.8;vctx.beginPath();vctx.moveTo(VX+Math.cos(angle)*wBase,VY+Math.sin(angle)*wBase);vctx.lineTo(VX+Math.cos(angle)*(wBase+norm*26),VY+Math.sin(angle)*(wBase+norm*26));vctx.stroke();}}else if(isSp){vcSimP+=.04;for(let i=0;i<48;i++){const angle=(i/48)*Math.PI*2-Math.PI/2,wave=Math.sin(vcSimP*3.5+i*.22)*.55+.5,d=Math.sin(vcSimP*14+i*.9)*.12;vctx.strokeStyle=`rgba(237,174,73,${.25+.5*wave})`;vctx.lineWidth=1.8;vctx.beginPath();vctx.moveTo(VX+Math.cos(angle)*wBase,VY+Math.sin(angle)*wBase);vctx.lineTo(VX+Math.cos(angle)*(wBase+(wave+d)*20),VY+Math.sin(angle)*(wBase+(wave+d)*20));vctx.stroke();}}const breathe=1+(isL?.07:.03)*Math.sin(t*(isL?4:1.8)),orbR=28*breathe,intensity=isSp?1:isL?.92:isPr?.85:.7;const glow=vctx.createRadialGradient(VX,VY,0,VX,VY,orbR*3);glow.addColorStop(0,`rgba(237,174,73,${intensity*.18})`);glow.addColorStop(1,'rgba(237,174,73,0)');vctx.beginPath();vctx.arc(VX,VY,orbR*3,0,Math.PI*2);vctx.fillStyle=glow;vctx.fill();const grad=vctx.createRadialGradient(VX-orbR*.28,VY-orbR*.28,0,VX,VY,orbR);grad.addColorStop(0,`rgba(255,225,150,${intensity})`);grad.addColorStop(.45,`rgba(237,174,73,${intensity*.9})`);grad.addColorStop(1,`rgba(160,90,20,${intensity*.65})`);vctx.beginPath();vctx.arc(VX,VY,orbR,0,Math.PI*2);vctx.fillStyle=grad;vctx.fill();}
 function vcTick(){vcSecs++;const m=String(Math.floor(vcSecs/60)).padStart(2,'0'),s=String(vcSecs%60).padStart(2,'0');vcTimer.textContent=`${m}:${s}`;vcTimer.classList.add('active');}
-function vcLine(role,text){const d=document.createElement('div');d.className=`vtl ${role}`;d.innerHTML=`<span class="vw">${role==='user'?'You':'Swimple'}:</span><span>${esc(text)}</span>`;vcTr.appendChild(d);vcTr.scrollTop=vcTr.scrollHeight;}
-async function vcInitAudio(){if(vcACtx)return true;try{vcStream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});vcACtx=new AudioContext();vcAn=vcACtx.createAnalyser();vcAn.fftSize=128;vcAn.smoothingTimeConstant=.78;vcACtx.createMediaStreamSource(vcStream).connect(vcAn);return true;}catch(e){vcLine('ai','⚠ Mic access denied.');return false;}}
-function vcBuildRec(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return null;const r=new SR();r.continuous=false;r.interimResults=true;r.lang='en-US';let interim='';r.onresult=e=>{let f='',i='';for(let j=e.resultIndex;j<e.results.length;j++){e.results[j].isFinal?(f+=e.results[j][0].transcript):(i+=e.results[j][0].transcript);}interim=(f||i).trim();};r.onend=async()=>{const q=interim;interim='';if(!q||!vcOpen){if(vcOpen)setVcSt('listening');return;}vcLine('user',q);setVcSt('processing');const resp=await sendMsg(q);if(!resp){if(vcOpen){setVcSt('listening');vcStartListen();}return;}const clean=resp.replace(/\*\*(.+?)\*\*/g,'$1').replace(/`([^`]+)`/g,'$1').replace(/[📎◆◈🚀🐛👋🙌]/g,'').replace(/\n/g,' ').trim().slice(0,200)+(resp.length>200?'…':'');vcLine('ai',clean);setVcSt('speaking');if(voiceOn){setTimeout(()=>{if(vcOpen){setVcSt('listening');vcStartListen();}},2200);}else{await sleep(1500);if(vcOpen){setVcSt('listening');vcStartListen();}}};r.onerror=e=>{if(e.error!=='no-speech'&&vcOpen)vcLine('ai',`⚠ ${e.error}`);if(vcOpen)setVcSt('listening');};return r;}
-function vcStartListen(){if(!vcOpen||vcMuted)return;if(!vcRec)vcRec=vcBuildRec();if(!vcRec){vcLine('ai','⚠ Needs Chrome or Edge.');return;}try{vcRec.start();}catch(_){}}
-/* Call button: Swimple rings the user's phone via Twilio (/api/call); in-browser talk is the fallback. */
+function vcLine(role,text){const d=document.createElement('div');d.className=`vtl ${role}`;d.innerHTML=`<span class="vw">${role==='user'?'You':'Swimple'}:</span><span>${esc(text)}</span>`;vcTr.appendChild(d);vcTr.scrollTop=vcTr.scrollHeight;return d;}
+async function vcInitAudio(){if(vcACtx)return true;try{vcStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false});vcACtx=new AudioContext();vcAn=vcACtx.createAnalyser();vcAn.fftSize=128;vcAn.smoothingTimeConstant=.78;vcACtx.createMediaStreamSource(vcStream).connect(vcAn);return true;}catch(e){vcLine('ai','⚠ Microphone blocked. Allow mic access for this site (the icon in the address bar) and start the call again.');return false;}}
+function vcReleaseAudio(){try{vcStream?.getTracks().forEach(t=>t.stop());}catch(_){}try{vcACtx?.close();}catch(_){}vcStream=null;vcACtx=null;vcAn=null;}
+
+/* ══ LIVE BROWSER CALL ══
+   Loop: listen (words appear live) → you pause → Claude answers in short spoken
+   sentences → it listens again only after it finishes speaking.
+   Tap the orb or press Space while it talks to interrupt. */
+const VC_SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let vcTurn=0,vcErrs=0;
+function vcStopRec(){const r=vcRec;vcRec=null;try{r?.abort();}catch(_){}}
+function vcSpeakable(t){return t.replace(/```[\s\S]*?```/g,' ').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/https?:\/\/\S+/g,'').replace(/^\s*[-•*]\s+/gm,'').replace(/[*_`#>|]/g,'').replace(/[→•📎◆◈🚀🐛👋🙌]/g,'').replace(/\s+/g,' ').trim();}
+/* Speak sentence by sentence (Chrome cuts off long utterances); resolves when done or interrupted. */
+function vcSay(text){return new Promise(res=>{
+  if(!voiceOn||!synth||!text){res();return;}
+  synth.cancel();const v=bestVoice();
+  const parts=(text.match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g)||[text]).map(s=>s.trim()).filter(Boolean);
+  let i=0;const next=()=>{if(!vcOpen||i>=parts.length){res();return;}
+    const u=new SpeechSynthesisUtterance(parts[i++]);if(v)u.voice=v;u.lang=v?.lang||'en-US';u.rate=1.03;
+    u.onend=next;u.onerror=()=>res();synth.speak(u);};
+  next();});}
+function vcListen(){
+  if(!vcOpen||vcMuted)return;
+  vcStopRec();
+  const r=new VC_SR();vcRec=r;r.continuous=false;r.interimResults=true;r.maxAlternatives=1;
+  r.lang=(navigator.language||'').toLowerCase().startsWith('en')?navigator.language:'en-US';
+  let finalT='',interimT='',live=null;
+  setVcSt('listening');
+  r.onresult=e=>{vcErrs=0;finalT='';interimT='';
+    for(let j=0;j<e.results.length;j++){const t=e.results[j][0].transcript;if(e.results[j].isFinal)finalT+=t;else interimT+=t;}
+    const shown=(finalT+interimT).trim();if(!shown)return;
+    if(!live){live=vcLine('user',shown);live.classList.add('interim');}else live.lastChild.textContent=shown;
+    vcTr.scrollTop=vcTr.scrollHeight;};
+  r.onerror=e=>{
+    if(e.error==='no-speech'||e.error==='aborted')return;
+    vcErrs++;
+    if(e.error==='not-allowed'||e.error==='service-not-allowed'){vcLine('ai','⚠ Microphone blocked. Allow mic access for this site and start the call again.');vcErrs=99;}
+    else if(e.error==='network')vcLine('ai','⚠ Speech recognition needs an internet connection.');
+    else if(e.error==='audio-capture')vcLine('ai','⚠ No microphone found.');};
+  r.onend=()=>{
+    if(vcRec!==r)return;vcRec=null;if(!vcOpen)return;
+    if(live)live.classList.remove('interim');
+    const q=(finalT||interimT).trim();
+    if(q){vcAsk(q);return;}
+    if(vcErrs>=3){setVcSt('idle');vcSt.textContent='TAP THE ORB TO RETRY';return;}
+    setTimeout(()=>{if(vcOpen&&!vcRec&&vcState==='listening')vcListen();},vcErrs?800:120);};
+  try{r.start();}catch(_){vcRec=null;setTimeout(()=>{if(vcOpen&&!vcRec)vcListen();},300);}
+}
+async function vcAsk(q){
+  const turn=++vcTurn;setVcSt('processing');
+  const resp=await sendMsg(q,{speak:false,channel:'voice'});
+  if(!vcOpen||turn!==vcTurn)return;
+  if(!resp){vcListen();return;}
+  const said=vcSpeakable(resp);
+  vcLine('ai',said.length>260?said.slice(0,260)+'…':said);
+  setVcSt('speaking');setMainState('speaking');
+  await vcSay(said);
+  setMainState('idle');
+  if(vcOpen&&turn===vcTurn)vcListen();
+}
+function vcInterrupt(){
+  if(!vcOpen||vcPop.classList.contains('phone'))return;
+  if(vcState==='speaking'){vcTurn++;synth?.cancel();setMainState('idle');vcListen();}
+  else if(vcState==='idle'&&vcErrs>=3){vcErrs=0;vcListen();}
+}
+vcCanvas.addEventListener('click',vcInterrupt);
+vcCanvas.style.cursor='pointer';
+
+/* Call button opens the live browser call; "Call my phone instead" uses Twilio (/api/call). */
 function savedPhone(){try{return localStorage.getItem('swimplePhone')||'';}catch(_){return '';}}
 function savePhone(n){try{localStorage.setItem('swimplePhone',n);}catch(_){}}
-function openCall(){if(vcOpen)return;vcOpen=true;vcBd.classList.add('open');vcPop.classList.add('open','phone');$('voiceFab').classList.add('active');vcTr.innerHTML='';vcLine('ai',"Enter your number and I'll call you.");vcSecs=0;vcTimer.textContent='00:00';vcTimer.classList.remove('active');setVcSt('idle');vcSt.textContent='PHONE CALL';vcDraw();$('vcNum').value=savedPhone();setTimeout(()=>$('vcNum').focus(),60);}
+function vcResetTimer(){vcSecs=0;vcTimer.textContent='00:00';vcTimer.classList.remove('active');clearInterval(vcInt);vcInt=null;}
+function openCall(){if(vcOpen)return;vcOpen=true;vcMuted=false;$('vcMuteBtn').classList.remove('on');vcBd.classList.add('open');vcPop.classList.add('open');$('voiceFab').classList.add('active');vcDraw();startBrowserCall();}
+async function startBrowserCall(){
+  vcPop.classList.remove('phone');vcTurn++;vcStopRec();synth?.cancel();vcErrs=0;
+  vcTr.innerHTML='';vcResetTimer();
+  if(!VC_SR){vcLine('ai','⚠ Live voice calls need Chrome, Edge or Safari. You can still type in the chat, or use "Call my phone instead".');setVcSt('idle');return;}
+  setVcSt('processing');vcSt.textContent='CONNECTING…';
+  const turn=vcTurn;const ok=await vcInitAudio();
+  if(!vcOpen||turn!==vcTurn)return;
+  if(!ok){setVcSt('idle');vcSt.textContent='MIC BLOCKED';return;}
+  vcInt=setInterval(vcTick,1000);
+  const hello="Hi, it's Swimple. What can I help you with?";
+  vcLine('ai',hello);setVcSt('speaking');
+  await vcSay(hello);
+  if(vcOpen&&turn===vcTurn)vcListen();
+}
+function showPhoneForm(){vcTurn++;vcStopRec();synth?.cancel();setMainState('idle');vcReleaseAudio();vcResetTimer();vcPop.classList.add('phone');vcTr.innerHTML='';vcLine('ai',"Enter your number and I'll call you.");setVcSt('idle');vcSt.textContent='PHONE CALL';$('vcNum').value=savedPhone();setTimeout(()=>$('vcNum').focus(),60);}
 $('vcPhone').addEventListener('submit',async e=>{e.preventDefault();const num=$('vcNum').value.trim();if(!num)return;const btn=$('vcCallMe');btn.disabled=true;setVcSt('processing');vcSt.textContent='CALLING…';
   try{const r=await fetch('/api/call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to:num})});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||`Call failed (${r.status})`);savePhone(num);vcLine('ai',`Ringing ${num} now. Answer your phone to talk to me.`);vcSt.textContent='RINGING YOUR PHONE…';}
   catch(err){vcLine('ai',`⚠ ${err.message}`);setVcSt('idle');vcSt.textContent='CALL FAILED';}
   finally{btn.disabled=false;}});
-$('vcInBrowser').addEventListener('click',()=>{vcPop.classList.remove('phone');startBrowserCall();});
-async function startBrowserCall(){vcTr.innerHTML='';vcLine('ai','Connected. Ask me anything.');vcSecs=0;vcTimer.textContent='00:00';vcTimer.classList.remove('active');clearInterval(vcInt);vcInt=setInterval(vcTick,1000);setVcSt('listening');const ok=await vcInitAudio();if(!ok){setVcSt('idle');return;}if(!window.SpeechRecognition&&!window.webkitSpeechRecognition){vcLine('ai','⚠ Needs Chrome or Edge.');setVcSt('idle');return;}vcStartListen();}
-function closeCall(){if(!vcOpen)return;vcOpen=false;try{vcRec?.stop();}catch(_){}vcRec=null;synth?.cancel();clearInterval(vcInt);cancelAnimationFrame(vcRaf);vcRaf=null;vcPop.classList.remove('open','phone');vcBd.classList.remove('open');$('voiceFab').classList.remove('active');setVcSt('idle');}
+$('vcInBrowser').addEventListener('click',startBrowserCall);
+$('vcToPhone').addEventListener('click',showPhoneForm);
+function closeCall(){if(!vcOpen)return;vcOpen=false;vcTurn++;vcStopRec();synth?.cancel();vcReleaseAudio();clearInterval(vcInt);cancelAnimationFrame(vcRaf);vcRaf=null;vcPop.classList.remove('open','phone');vcBd.classList.remove('open');$('voiceFab').classList.remove('active');setVcSt('idle');setMainState('idle');}
 $('ecBtn').addEventListener('click',closeCall);
 vcBd.addEventListener('click',e=>{if(e.target===vcBd)closeCall();});
-$('vcMuteBtn').addEventListener('click',()=>{vcMuted=!vcMuted;$('vcMuteBtn').classList.toggle('on',vcMuted);if(vcMuted){try{vcRec?.stop();}catch(_){}}else if(vcState==='listening')vcStartListen();});
+$('vcMuteBtn').addEventListener('click',()=>{vcMuted=!vcMuted;$('vcMuteBtn').classList.toggle('on',vcMuted);
+  if(vcMuted){if(vcState==='listening'){vcStopRec();setVcSt('idle');vcSt.textContent='MUTED';}}
+  else if(vcOpen&&!vcPop.classList.contains('phone')&&vcState==='idle')vcListen();});
 $('vcSpkBtn').addEventListener('click',()=>{voiceOn=!voiceOn;$('vcSpkBtn').classList.toggle('on',voiceOn);voiceBtn.classList.toggle('on',voiceOn);if(!voiceOn)synth?.cancel();});
 $('micBtn').addEventListener('click',openCall);
 $('voiceFab').addEventListener('click',openCall);
-document.addEventListener('keydown',e=>{if(e.code==='Escape'&&vcOpen){e.preventDefault();closeCall();}});
+document.addEventListener('keydown',e=>{
+  if(!vcOpen)return;
+  if(e.code==='Escape'){e.preventDefault();closeCall();}
+  else if(e.code==='Space'&&!/^(INPUT|TEXTAREA|BUTTON)$/.test(e.target.tagName)){e.preventDefault();vcInterrupt();}});
 
 /* ══ BOOT ══ */
 if(synth)synth.getVoices();

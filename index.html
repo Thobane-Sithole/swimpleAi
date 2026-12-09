@@ -1026,7 +1026,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const uid=()=>Math.random().toString(36).slice(2);
 const scrollB=()=>messages.scrollTo({top:messages.scrollHeight,behavior:'smooth'});
 function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
-function fmt(raw){return raw.replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/^---$/gm,'<div class="divline"></div>').replace(/^> (.+)$/gm,'<div class="warn">$1</div>').replace(/\n\n/g,'<br><br>').replace(/\n/g,'<br>');}
+function fmt(raw){return esc(raw).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/^---$/gm,'<div class="divline"></div>').replace(/^&gt; (.+)$/gm,'<div class="warn">$1</div>').replace(/\n\n/g,'<br><br>').replace(/\n/g,'<br>');}
 
 function setMainState(s){
   mainState=s;
@@ -1179,14 +1179,31 @@ async function streamText(id,text){
   for(const tok of tokens){built+=tok;bubble.innerHTML=fmt(built)+'<span class="cur"></span>';scrollB();if(tok.trim())await sleep(13+Math.random()*20);}
   bubble.innerHTML=fmt(built);
 }
+/* Ask Claude via /api/chat (api/chat.js on Vercel, server.js locally). */
+async function aiReply(){
+  const history=msgs.filter(m=>(m.role==='user'||m.role==='ai')&&!m.thinking&&m.content)
+    .map(m=>({role:m.role==='user'?'user':'assistant',content:m.content}));
+  const body={messages:history,agent,doc:DocCtx.loaded()?{name:DocCtx.filename,text:DocCtx.raw}:undefined};
+  const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok||!data.reply)throw new Error(data.error||`HTTP ${res.status}`);
+  return data.reply;
+}
 async function sendMsg(text){
-  text=text.trim();if(!text||streaming)return;streaming=true;sendBtn.disabled=true;setMainState('thinking');
+  text=text.trim();if(!text||streaming)return '';streaming=true;sendBtn.disabled=true;setMainState('thinking');
   const id1=uid();msgs.push({role:'user',content:text,id:id1});renderMsg(msgs[msgs.length-1]);
-  const id2=uid();msgs.push({role:'ai',content:'',id:id2,thinking:true});renderMsg(msgs[msgs.length-1]);
-  await sleep(!!personality(text)?260:480+Math.random()*360);
-  const resp=pick(text);msgs[msgs.length-1].thinking=false;msgs[msgs.length-1].content=resp;
-  await streamText(id2,resp);speakText(resp);
+  const id2=uid();const aiMsg={role:'ai',content:'',id:id2,thinking:true};msgs.push(aiMsg);renderMsg(aiMsg);
+  let resp='';
+  if(location.protocol==='http:'||location.protocol==='https:'){
+    try{resp=await aiReply();}
+    catch(e){console.warn('AI chat unavailable — using built-in replies.',e.message);}
+  }
+  if(!resp){await sleep(!!personality(text)?260:480+Math.random()*360);resp=pick(text);}
+  aiMsg.thinking=false;aiMsg.content=resp;
+  await streamText(id2,resp);
+  if(voiceOn)speakText(resp);else setMainState('idle');
   streaming=false;updateSend();
+  return resp;
 }
 
 /* ══ AUTO GREETING ══ */
@@ -1247,7 +1264,7 @@ function vcDraw(){vcRaf=requestAnimationFrame(vcDraw);vctx.clearRect(0,0,VC_SZ,V
 function vcTick(){vcSecs++;const m=String(Math.floor(vcSecs/60)).padStart(2,'0'),s=String(vcSecs%60).padStart(2,'0');vcTimer.textContent=`${m}:${s}`;vcTimer.classList.add('active');}
 function vcLine(role,text){const d=document.createElement('div');d.className=`vtl ${role}`;d.innerHTML=`<span class="vw">${role==='user'?'You':'Swimple'}:</span><span>${esc(text)}</span>`;vcTr.appendChild(d);vcTr.scrollTop=vcTr.scrollHeight;}
 async function vcInitAudio(){if(vcACtx)return true;try{vcStream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});vcACtx=new AudioContext();vcAn=vcACtx.createAnalyser();vcAn.fftSize=128;vcAn.smoothingTimeConstant=.78;vcACtx.createMediaStreamSource(vcStream).connect(vcAn);return true;}catch(e){vcLine('ai','⚠ Mic access denied.');return false;}}
-function vcBuildRec(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return null;const r=new SR();r.continuous=false;r.interimResults=true;r.lang='en-US';let interim='';r.onresult=e=>{let f='',i='';for(let j=e.resultIndex;j<e.results.length;j++){e.results[j].isFinal?(f+=e.results[j][0].transcript):(i+=e.results[j][0].transcript);}interim=(f||i).trim();};r.onend=async()=>{const q=interim;interim='';if(!q||!vcOpen){if(vcOpen)setVcSt('listening');return;}vcLine('user',q);setVcSt('processing');await sleep(400+Math.random()*350);const resp=pick(q);const clean=resp.replace(/\*\*(.+?)\*\*/g,'$1').replace(/`([^`]+)`/g,'$1').replace(/[📎◆◈🚀🐛👋🙌]/g,'').replace(/\n/g,' ').trim().slice(0,200)+(resp.length>200?'…':'');vcLine('ai',clean);setVcSt('speaking');sendMsg(q);if(voiceOn){stopSpeaking();const _a=await speakText(resp);setTimeout(()=>{if(vcOpen){setVcSt('listening');vcStartListen();}},2200);}else{await sleep(1500);if(vcOpen){setVcSt('listening');vcStartListen();}}};r.onerror=e=>{if(e.error!=='no-speech'&&vcOpen)vcLine('ai',`⚠ ${e.error}`);if(vcOpen)setVcSt('listening');};return r;}
+function vcBuildRec(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return null;const r=new SR();r.continuous=false;r.interimResults=true;r.lang='en-US';let interim='';r.onresult=e=>{let f='',i='';for(let j=e.resultIndex;j<e.results.length;j++){e.results[j].isFinal?(f+=e.results[j][0].transcript):(i+=e.results[j][0].transcript);}interim=(f||i).trim();};r.onend=async()=>{const q=interim;interim='';if(!q||!vcOpen){if(vcOpen)setVcSt('listening');return;}vcLine('user',q);setVcSt('processing');const resp=await sendMsg(q);if(!resp){if(vcOpen){setVcSt('listening');vcStartListen();}return;}const clean=resp.replace(/\*\*(.+?)\*\*/g,'$1').replace(/`([^`]+)`/g,'$1').replace(/[📎◆◈🚀🐛👋🙌]/g,'').replace(/\n/g,' ').trim().slice(0,200)+(resp.length>200?'…':'');vcLine('ai',clean);setVcSt('speaking');if(voiceOn){setTimeout(()=>{if(vcOpen){setVcSt('listening');vcStartListen();}},2200);}else{await sleep(1500);if(vcOpen){setVcSt('listening');vcStartListen();}}};r.onerror=e=>{if(e.error!=='no-speech'&&vcOpen)vcLine('ai',`⚠ ${e.error}`);if(vcOpen)setVcSt('listening');};return r;}
 function vcStartListen(){if(!vcOpen||vcMuted)return;if(!vcRec)vcRec=vcBuildRec();if(!vcRec){vcLine('ai','⚠ Needs Chrome or Edge.');return;}try{vcRec.start();}catch(_){}}
 async function openCall(){if(vcOpen)return;vcOpen=true;vcBd.classList.add('open');vcPop.classList.add('open');$('voiceFab').classList.add('active');vcTr.innerHTML='';vcLine('ai','Connected. Ask me anything.');vcSecs=0;vcTimer.textContent='00:00';vcTimer.classList.remove('active');vcInt=setInterval(vcTick,1000);setVcSt('listening');vcDraw();const ok=await vcInitAudio();if(!ok){setVcSt('idle');return;}if(!window.SpeechRecognition&&!window.webkitSpeechRecognition){vcLine('ai','⚠ Needs Chrome or Edge.');setVcSt('idle');return;}vcStartListen();}
 function closeCall(){if(!vcOpen)return;vcOpen=false;try{vcRec?.stop();}catch(_){}vcRec=null;synth?.cancel();clearInterval(vcInt);cancelAnimationFrame(vcRaf);vcRaf=null;vcPop.classList.remove('open');vcBd.classList.remove('open');$('voiceFab').classList.remove('active');setVcSt('idle');}

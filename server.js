@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import Groq from 'groq-sdk';
+import { chatReply } from './lib/chat.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 8080;
@@ -20,11 +21,13 @@ try {
 } catch {}
 
 if (!process.env.GROQ_API_KEY) {
-  console.error('✗ GROQ_API_KEY not found. Add it to your .env file:\n  GROQ_API_KEY=gsk_...');
-  process.exit(1);
+  console.warn('! GROQ_API_KEY not found: voice will fall back to the browser voice.');
+}
+if (!process.env.ANTHROPIC_API_KEY) {
+  console.warn('! ANTHROPIC_API_KEY not found: chat will use the built-in canned replies.');
 }
 
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+const groq = process.env.GROQ_API_KEY ? new Groq({ apiKey: process.env.GROQ_API_KEY }) : null;
 
 const MIME = {
   html: 'text/html; charset=utf-8',
@@ -44,8 +47,32 @@ const MIME = {
 };
 
 http.createServer(async (req, res) => {
+  // ── POST /api/chat ── Claude chat (same logic as the Vercel function)
+  if (req.method === 'POST' && req.url === '/api/chat') {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', async () => {
+      try {
+        const { messages, agent, doc } = JSON.parse(body || '{}');
+        const reply = await chatReply({ messages, agent, doc });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ reply }));
+      } catch (e) {
+        console.error('Chat error:', e.message);
+        res.writeHead(e.status || 502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: e.message }));
+      }
+    });
+    return;
+  }
+
   // ── POST /api/tts ── Groq Orpheus TTS
   if (req.method === 'POST' && req.url === '/api/tts') {
+    if (!groq) {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'GROQ_API_KEY not set' }));
+      return;
+    }
     let body = '';
     req.on('data', chunk => { body += chunk; });
     req.on('end', async () => {
@@ -97,5 +124,5 @@ http.createServer(async (req, res) => {
   });
 }).listen(PORT, () => {
   console.log(`\n✦ Swimple running at http://localhost:${PORT}`);
-  console.log(`  Voice: Groq Orpheus (autumn) — full TTS active\n`);
+  console.log(`  Chat: ${process.env.ANTHROPIC_API_KEY ? 'Claude' : 'canned replies (no ANTHROPIC_API_KEY)'} · Voice: ${groq ? 'Groq Orpheus' : 'browser'}\n`);
 });

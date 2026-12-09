@@ -42,6 +42,9 @@ def print_menu() -> None:
     print("  3. Voice Oracle")
     print("     Speak your questions, hear the answers")
     print()
+    print("  4. Telegram Bot")
+    print("     Run the agents as a Telegram bot")
+    print()
     print("  q. Quit")
     print("=" * 50)
 
@@ -58,7 +61,7 @@ def main() -> None:
     while True:
         print_menu()
         try:
-            choice = input("Choose [1/2/q]: ").strip().lower()
+            choice = input("Choose [1/2/3/4/q]: ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             print()
             break
@@ -75,10 +78,14 @@ def main() -> None:
             print()
             import voice_oracle
             voice_oracle.run()
+        elif choice == "4":
+            print()
+            import telegram_bot
+            telegram_bot.run()
         elif choice in ("q", "quit", "exit"):
             break
         else:
-            print("Invalid choice — enter 1, 2, 3, or q.\n")
+            print("Invalid choice — enter 1, 2, 3, 4, or q.\n")
 
 
 if __name__ == "__main__":

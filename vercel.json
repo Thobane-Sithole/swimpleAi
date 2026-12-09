@@ -5,9 +5,14 @@
   "outputDirectory": ".",
   "cleanUrls": true,
   "functions": {
-    "api/*.js": {
+    "api/tts.js": {
       "memory": 1024,
       "maxDuration": 30
+    },
+    "api/chat.js": {
+      "memory": 1024,
+      "maxDuration": 60,
+      "includeFiles": "{knowledge_base,templates}/**"
     }
   }
 }

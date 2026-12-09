@@ -17,6 +17,9 @@ Paste standup notes, a bug report, or a feature request. Get back properly struc
 ### 🎙 Voice Oracle
 The same Why Oracle, hands-free. Speak your question, hear the answer. Uses browser Web Speech API (Chrome/Edge) for input and your OS voice for playback.
 
+### 💬 Telegram Bot
+Use the Why Oracle and Ticket Builder from any Telegram chat. See [Telegram Bot](#telegram-bot) below.
+
 ---
 
 ## Tech Stack
@@ -39,6 +42,7 @@ swimpleAi/
 ├── why_oracle.py            # Text-mode Why Oracle
 ├── ticket_builder.py        # Ticket Builder agent
 ├── voice_oracle.py          # Voice-enabled Oracle
+├── telegram_bot.py          # Telegram bot front-end
 ├── graph/
 │   ├── ingest.py            # Claude extracts entities → Neo4j
 │   └── query.py             # Cypher context retrieval
@@ -109,9 +113,41 @@ Pick an agent from the menu:
 
 ## Web UI
 
-The Swimple web interface (dark theme, agent switcher, voice mic button, auto-speak responses) runs as a standalone HTML file — no server required.
+The web interface (agent switcher, document upload, voice mode) is answered by Claude through `/api/chat`: general questions, codebase "why" questions from `knowledge_base/`, uploaded documents, and live information (weather, news) via web search. Without an API key it falls back to built-in canned replies.
 
-Open `index.html` in Chrome or Edge, or deploy it to any static host (Vercel, Netlify, GitHub Pages).
+**Run locally:**
+```bash
+npm install
+npm start          # http://localhost:8080 — reads ANTHROPIC_API_KEY (and optional GROQ_API_KEY) from .env
+```
+
+**Deploy to Vercel:** set `ANTHROPIC_API_KEY` (and `GROQ_API_KEY` for the Orpheus voice) under *Project → Settings → Environment Variables*, then redeploy. On Vercel, "my location" questions use the visitor's approximate location from Vercel's IP geolocation.
+
+---
+
+## Telegram Bot
+
+1. In Telegram, message **@BotFather**, send `/newbot`, and copy the token it gives you.
+2. Add it to `.env`:
+   ```
+   TELEGRAM_BOT_TOKEN=123456:ABC...
+   TELEGRAM_ALLOWED_USERS=        # optional, e.g. 12345678,87654321
+   ```
+3. Install and run:
+   ```bash
+   pip install -r requirements.txt
+   python telegram_bot.py
+   ```
+4. Open your bot in Telegram and send `/start`.
+
+| Command | What it does |
+|---|---|
+| `/oracle` | Assistant mode (default) — general questions on any topic, plus why-questions about the codebase |
+| `/tickets` | Ticket Builder mode — paste notes or a bug report |
+| `/reset` | Clear this chat's history |
+| `/whoami` | Show your Telegram user ID (for `TELEGRAM_ALLOWED_USERS`) |
+
+The bot uses long polling, so it runs anywhere with outbound internet — no public URL or webhook needed. It keeps running only while the process is up; for 24/7 use, run it on a server or VM. Set `TELEGRAM_ALLOWED_USERS` so strangers can't spend your Anthropic credits.
 
 ---
 
@@ -134,12 +170,16 @@ Open `index.html` in Chrome or Edge, or deploy it to any static host (Vercel, Ne
 
 | Variable | Description |
 |---|---|
-| `ANTHROPIC_API_KEY` | Anthropic API key |
+| `ANTHROPIC_API_KEY` | Anthropic API key (CLI agents, Telegram bot, web chat) |
+| `GROQ_API_KEY` | Optional: Groq key for the web UI's Orpheus voice |
+| `SWIMPLE_MODEL` | Optional: override the Claude model |
 | `ANTHROPIC_WORKSPACE_ID` | Workspace ID (org keys only) |
 | `NEO4J_URI` | Bolt or `neo4j+s://` URI |
 | `NEO4J_USERNAME` | Database username |
 | `NEO4J_PASSWORD` | Database password |
 | `NEO4J_DATABASE` | Database name (AuraDB) |
+| `TELEGRAM_BOT_TOKEN` | Bot token from @BotFather |
+| `TELEGRAM_ALLOWED_USERS` | Optional comma-separated Telegram user IDs allowed to use the bot |
 
 ---
 

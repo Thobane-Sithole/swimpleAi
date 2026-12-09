@@ -167,6 +167,15 @@ Call a real phone number and talk to Swimple live. It answers general questions,
    | `SWIMPLE_CALL_VOICE` | Optional. A Twilio `<Say>` voice; default `Polly.Joanna-Neural`. |
 4. Call the number.
 
+**"Call me" from the website:** tap the call button on the site, enter your number, and Swimple rings your phone through Twilio. This needs two more Vercel variables:
+
+| Variable | Value |
+|---|---|
+| `TWILIO_ACCOUNT_SID` | Account SID from the Twilio Console home page |
+| `TWILIO_PHONE_NUMBER` | Your Twilio number, e.g. `+17372508034` |
+
+The button only rings numbers listed in `SWIMPLE_ALLOWED_CALLERS`; on a Twilio trial they must also be verified in Twilio. "Talk in the browser instead" keeps the old in-page voice mode.
+
 Each answer is a separate Claude request, and Twilio charges per minute, so keep `SWIMPLE_ALLOWED_CALLERS` set.
 
 ---
@@ -194,7 +203,8 @@ Each answer is a separate Claude request, and Twilio charges per minute, so keep
 | `GROQ_API_KEY` | Optional: Groq key for the web UI's Orpheus voice |
 | `SWIMPLE_MODEL` | Optional: override the Claude model |
 | `TWILIO_AUTH_TOKEN` | Twilio auth token for phone calls (`/api/voice`) |
-| `SWIMPLE_ALLOWED_CALLERS` | Phone numbers allowed to call Swimple, e.g. `+27821234567` |
+| `SWIMPLE_ALLOWED_CALLERS` | Phone numbers allowed to call Swimple (and that the website's Call me button may ring), e.g. `+27821234567` |
+| `TWILIO_ACCOUNT_SID` / `TWILIO_PHONE_NUMBER` | For the website's Call me button (`/api/call`) |
 | `ANTHROPIC_WORKSPACE_ID` | Workspace ID (org keys only) |
 | `NEO4J_URI` | Bolt or `neo4j+s://` URI |
 | `NEO4J_USERNAME` | Database username |

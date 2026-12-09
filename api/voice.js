@@ -12,6 +12,7 @@
 // 15 seconds for each reply, so phone answers are kept short.
 import crypto from 'crypto';
 import { chatReply } from '../lib/chat.js';
+import { normalizeNumber, allowedNumbers } from '../lib/phone.js';
 
 const VOICE = process.env.SWIMPLE_CALL_VOICE || 'Polly.Joanna-Neural';
 const LANG = 'en-US';
@@ -58,17 +59,23 @@ function isFromTwilio(req, params) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-function callerAllowed(from) {
-  const list = (process.env.SWIMPLE_ALLOWED_CALLERS || '').split(',').map(s => s.replace(/[\s()-]/g, '')).filter(Boolean);
-  return !list.length || list.includes(String(from || '').replace(/[\s()-]/g, ''));
+// On a call Swimple placed ("Call my phone" on the website, Direction=outbound-api)
+// the person is the To side; on a call to the Twilio number they are the From side.
+const isOutbound = p => String(p.Direction || '').startsWith('outbound');
+
+function callerAllowed(p) {
+  const list = allowedNumbers();
+  const person = normalizeNumber(isOutbound(p) ? p.To : p.From);
+  return !list.length || list.includes(person);
 }
 
 function locationFromCall(p) {
-  const country = String(p.FromCountry || '').toUpperCase();
+  const side = isOutbound(p) ? 'To' : 'From';
+  const country = String(p[`${side}Country`] || '').toUpperCase();
   if (!/^[A-Z]{2}$/.test(country)) return undefined;
   const loc = { type: 'approximate', country };
-  if (p.FromCity) loc.city = String(p.FromCity);
-  if (p.FromState) loc.region = String(p.FromState);
+  if (p[`${side}City`]) loc.city = String(p[`${side}City`]);
+  if (p[`${side}State`]) loc.region = String(p[`${side}State`]);
   return loc;
 }
 
@@ -96,7 +103,7 @@ export default async function handler(req, res) {
   if (!isFromTwilio(req, params)) {
     return res.status(403).send('Forbidden');
   }
-  if (!callerAllowed(params.From)) {
+  if (!callerAllowed(params)) {
     return send(res, say('Sorry, this line is private. Goodbye.') + '<Hangup/>');
   }
 
@@ -106,7 +113,10 @@ export default async function handler(req, res) {
   const speech = String(params.SpeechResult || '').trim();
 
   if (firstTurn) {
-    return send(res, listen("Hi, it's Swimple. What can I help you with?", []));
+    const hello = isOutbound(params)
+      ? "Hi, it's Swimple, calling from the website. What can I help you with?"
+      : "Hi, it's Swimple. What can I help you with?";
+    return send(res, listen(hello, []));
   }
 
   if (!speech) {

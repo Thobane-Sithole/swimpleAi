@@ -195,6 +195,14 @@ button:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 .vc-st.listening{color:#4ADE80}.vc-st.processing,.vc-st.speaking{color:var(--ac)}
 .vc-tr{width:100%;min-height:44px;max-height:88px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07);border-radius:14px;padding:10px 14px;overflow-y:auto;font-size:13px;color:var(--t2);line-height:1.55;text-align:center}
 .vc-tr::-webkit-scrollbar{width:2px}.vc-tr::-webkit-scrollbar-thumb{background:rgba(255,255,255,.1);border-radius:1px}
+.vc-phone{width:100%;display:none;flex-direction:column;gap:8px}
+.vc-pop.phone .vc-phone{display:flex}
+.vc-pop.phone .vc-cbtn{visibility:hidden}
+.vc-phone input{width:100%;padding:11px 14px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.14);color:var(--t1);font:inherit;font-size:15px;text-align:center;letter-spacing:.04em}
+.vc-phone input:focus{outline:none;border-color:var(--ac)}
+#vcCallMe{padding:11px;border-radius:12px;border:none;background:var(--ac);color:#111;font:inherit;font-weight:700;font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px}
+#vcCallMe:disabled{opacity:.6;cursor:default}
+.vc-link{background:none;border:none;color:var(--t2);font:inherit;font-size:12px;cursor:pointer;text-decoration:underline;padding:2px}
 .vtl{margin-bottom:3px}.vtl:last-child{margin-bottom:0}
 .vtl .vw{font-weight:600;margin-right:5px}.vtl.user .vw{color:var(--t2)}.vtl.ai .vw{color:var(--ac)}
 .vtl span{color:var(--t1)}
@@ -390,6 +398,11 @@ button:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
   <div class="vc-cw"><canvas id="vcCanvas"></canvas></div>
   <div class="vc-timer" id="vcTimer">00:00</div>
   <div class="vc-st" id="vcSt">CONNECTING…</div>
+  <form class="vc-phone" id="vcPhone" autocomplete="on">
+    <input id="vcNum" type="tel" inputmode="tel" autocomplete="tel" placeholder="+27 63 123 4567" aria-label="Your phone number">
+    <button type="submit" id="vcCallMe"><i class="bi bi-telephone-outbound-fill"></i> Call me</button>
+    <button type="button" class="vc-link" id="vcInBrowser">Talk in the browser instead</button>
+  </form>
   <div class="vc-tr" id="vcTr"><div class="vtl ai"><span class="vw">Swimple:</span><span>Ask me anything — I'm listening.</span></div></div>
   <div class="vc-ctrls">
     <div class="vc-cbtn">
@@ -1266,8 +1279,17 @@ function vcLine(role,text){const d=document.createElement('div');d.className=`vt
 async function vcInitAudio(){if(vcACtx)return true;try{vcStream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});vcACtx=new AudioContext();vcAn=vcACtx.createAnalyser();vcAn.fftSize=128;vcAn.smoothingTimeConstant=.78;vcACtx.createMediaStreamSource(vcStream).connect(vcAn);return true;}catch(e){vcLine('ai','⚠ Mic access denied.');return false;}}
 function vcBuildRec(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return null;const r=new SR();r.continuous=false;r.interimResults=true;r.lang='en-US';let interim='';r.onresult=e=>{let f='',i='';for(let j=e.resultIndex;j<e.results.length;j++){e.results[j].isFinal?(f+=e.results[j][0].transcript):(i+=e.results[j][0].transcript);}interim=(f||i).trim();};r.onend=async()=>{const q=interim;interim='';if(!q||!vcOpen){if(vcOpen)setVcSt('listening');return;}vcLine('user',q);setVcSt('processing');const resp=await sendMsg(q);if(!resp){if(vcOpen){setVcSt('listening');vcStartListen();}return;}const clean=resp.replace(/\*\*(.+?)\*\*/g,'$1').replace(/`([^`]+)`/g,'$1').replace(/[📎◆◈🚀🐛👋🙌]/g,'').replace(/\n/g,' ').trim().slice(0,200)+(resp.length>200?'…':'');vcLine('ai',clean);setVcSt('speaking');if(voiceOn){setTimeout(()=>{if(vcOpen){setVcSt('listening');vcStartListen();}},2200);}else{await sleep(1500);if(vcOpen){setVcSt('listening');vcStartListen();}}};r.onerror=e=>{if(e.error!=='no-speech'&&vcOpen)vcLine('ai',`⚠ ${e.error}`);if(vcOpen)setVcSt('listening');};return r;}
 function vcStartListen(){if(!vcOpen||vcMuted)return;if(!vcRec)vcRec=vcBuildRec();if(!vcRec){vcLine('ai','⚠ Needs Chrome or Edge.');return;}try{vcRec.start();}catch(_){}}
-async function openCall(){if(vcOpen)return;vcOpen=true;vcBd.classList.add('open');vcPop.classList.add('open');$('voiceFab').classList.add('active');vcTr.innerHTML='';vcLine('ai','Connected. Ask me anything.');vcSecs=0;vcTimer.textContent='00:00';vcTimer.classList.remove('active');vcInt=setInterval(vcTick,1000);setVcSt('listening');vcDraw();const ok=await vcInitAudio();if(!ok){setVcSt('idle');return;}if(!window.SpeechRecognition&&!window.webkitSpeechRecognition){vcLine('ai','⚠ Needs Chrome or Edge.');setVcSt('idle');return;}vcStartListen();}
-function closeCall(){if(!vcOpen)return;vcOpen=false;try{vcRec?.stop();}catch(_){}vcRec=null;synth?.cancel();clearInterval(vcInt);cancelAnimationFrame(vcRaf);vcRaf=null;vcPop.classList.remove('open');vcBd.classList.remove('open');$('voiceFab').classList.remove('active');setVcSt('idle');}
+/* Call button: Swimple rings the user's phone via Twilio (/api/call); in-browser talk is the fallback. */
+function savedPhone(){try{return localStorage.getItem('swimplePhone')||'';}catch(_){return '';}}
+function savePhone(n){try{localStorage.setItem('swimplePhone',n);}catch(_){}}
+function openCall(){if(vcOpen)return;vcOpen=true;vcBd.classList.add('open');vcPop.classList.add('open','phone');$('voiceFab').classList.add('active');vcTr.innerHTML='';vcLine('ai',"Enter your number and I'll call you.");vcSecs=0;vcTimer.textContent='00:00';vcTimer.classList.remove('active');setVcSt('idle');vcSt.textContent='PHONE CALL';vcDraw();$('vcNum').value=savedPhone();setTimeout(()=>$('vcNum').focus(),60);}
+$('vcPhone').addEventListener('submit',async e=>{e.preventDefault();const num=$('vcNum').value.trim();if(!num)return;const btn=$('vcCallMe');btn.disabled=true;setVcSt('processing');vcSt.textContent='CALLING…';
+  try{const r=await fetch('/api/call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to:num})});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||`Call failed (${r.status})`);savePhone(num);vcLine('ai',`Ringing ${num} now. Answer your phone to talk to me.`);vcSt.textContent='RINGING YOUR PHONE…';}
+  catch(err){vcLine('ai',`⚠ ${err.message}`);setVcSt('idle');vcSt.textContent='CALL FAILED';}
+  finally{btn.disabled=false;}});
+$('vcInBrowser').addEventListener('click',()=>{vcPop.classList.remove('phone');startBrowserCall();});
+async function startBrowserCall(){vcTr.innerHTML='';vcLine('ai','Connected. Ask me anything.');vcSecs=0;vcTimer.textContent='00:00';vcTimer.classList.remove('active');clearInterval(vcInt);vcInt=setInterval(vcTick,1000);setVcSt('listening');const ok=await vcInitAudio();if(!ok){setVcSt('idle');return;}if(!window.SpeechRecognition&&!window.webkitSpeechRecognition){vcLine('ai','⚠ Needs Chrome or Edge.');setVcSt('idle');return;}vcStartListen();}
+function closeCall(){if(!vcOpen)return;vcOpen=false;try{vcRec?.stop();}catch(_){}vcRec=null;synth?.cancel();clearInterval(vcInt);cancelAnimationFrame(vcRaf);vcRaf=null;vcPop.classList.remove('open','phone');vcBd.classList.remove('open');$('voiceFab').classList.remove('active');setVcSt('idle');}
 $('ecBtn').addEventListener('click',closeCall);
 vcBd.addEventListener('click',e=>{if(e.target===vcBd)closeCall();});
 $('vcMuteBtn').addEventListener('click',()=>{vcMuted=!vcMuted;$('vcMuteBtn').classList.toggle('on',vcMuted);if(vcMuted){try{vcRec?.stop();}catch(_){}}else if(vcState==='listening')vcStartListen();});

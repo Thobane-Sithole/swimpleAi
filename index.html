@@ -1073,7 +1073,7 @@ let ttsDown=false; // after one /api/tts failure, use the browser voice straight
 
 function stopSpeaking(){
   if(currentAudio){currentAudio.pause();currentAudio=null;}
-  if(synth)synth.cancel();
+  if(synth&&(synth.speaking||synth.pending))synth.cancel();
   setMainState('idle');
   messages.querySelectorAll('.m-av.speaking').forEach(a=>a.classList.remove('speaking'));
 }
@@ -1100,6 +1100,22 @@ function bestVoice(){
   return null;
 }
 
+/* Browser voice helpers.
+   - iPhone/iPad only allow speech once a tap has started it, so the first tap anywhere
+     speaks a silent utterance; after that, replies can be spoken from async code.
+   - Chrome can garbage-collect a queued utterance and never fire onend, so keep them referenced.
+   - If the browser still refuses, say so on screen instead of silently showing text. */
+let speechUnlocked=false,speechWarned=false;const liveUtts=new Set();
+function keepUtt(u){liveUtts.add(u);const done=()=>liveUtts.delete(u);u.addEventListener('end',done);u.addEventListener('error',done);}
+function unlockSpeech(){if(speechUnlocked||!synth)return;speechUnlocked=true;
+  try{const u=new SpeechSynthesisUtterance(' ');u.volume=0;keepUtt(u);synth.resume();synth.speak(u);}catch(_){}}
+['pointerdown','touchend','keydown','click'].forEach(ev=>document.addEventListener(ev,unlockSpeech,{capture:true,passive:true}));
+function speechBlocked(err){
+  if(err==='interrupted'||err==='canceled'||speechWarned)return;speechWarned=true;
+  const msg=`⚠ Your browser didn't play the spoken reply (${err||'unknown error'}). Check the phone isn't on silent, the 🔊 button is on, then tap anywhere and try again.`;
+  console.warn('Speech failed:',err);
+  if(vcOpen)vcLine('ai',msg);else{const n=document.createElement('div');n.className='input-hint';n.textContent=msg;n.style.color='var(--ac)';$('input')?.closest('.panel-body')?.appendChild(n);setTimeout(()=>n.remove(),9000);}
+}
 function speakFallback(raw){
   if(!synth)return;
   const voices=synth.getVoices();
@@ -1110,14 +1126,16 @@ function speakFallback(raw){
     ||voices.find(v=>/google/i.test(v.name)&&v.lang==='en-US')
     ||voices.find(v=>v.lang==='en-US')
     ||voices.find(v=>/^en[-_]/i.test(v.lang));
-  if(!enVoice){console.warn('No English TTS voice found on this device — Groq TTS required.');return;}
+  // Phones often list no voices until later; speak with the default English voice anyway.
   const clean=raw.replace(/\*\*(.+?)\*\*/g,'$1').replace(/`([^`]+)`/g,'$1').replace(/[→•📎◆◈🚀🐛👋🙌]/g,'').replace(/<br>/g,' ').replace(/\s{2,}/g,' ').trim();
   const utt=new SpeechSynthesisUtterance(clean.slice(0,600));
   utt.lang='en-US';utt.rate=0.97;utt.pitch=1;utt.volume=1;
-  utt.voice=enVoice;
+  if(enVoice)utt.voice=enVoice;
   utt.onstart=markSpeaking;
-  utt.onend=utt.onerror=()=>{setMainState('idle');messages.querySelectorAll('.m-av.speaking').forEach(a=>a.classList.remove('speaking'));};
-  synth.speak(utt);
+  utt.onerror=e=>speechBlocked(e.error);
+  utt.addEventListener('error',()=>{setMainState('idle');messages.querySelectorAll('.m-av.speaking').forEach(a=>a.classList.remove('speaking'));});
+  utt.onend=()=>{setMainState('idle');messages.querySelectorAll('.m-av.speaking').forEach(a=>a.classList.remove('speaking'));};
+  keepUtt(utt);synth.resume();synth.speak(utt);
 }
 
 function setVoiceTag(label,color){
@@ -1310,11 +1328,11 @@ function vcSpeakable(t){return t.replace(/```[\s\S]*?```/g,' ').replace(/\[([^\]
 /* Speak sentence by sentence (Chrome cuts off long utterances); resolves when done or interrupted. */
 function vcSay(text){return new Promise(res=>{
   if(!voiceOn||!synth||!text){res();return;}
-  synth.cancel();const v=bestVoice();
+  if(synth.speaking||synth.pending)synth.cancel();synth.resume();const v=bestVoice();
   const parts=(text.match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g)||[text]).map(s=>s.trim()).filter(Boolean);
   let i=0;const next=()=>{if(!vcOpen||i>=parts.length){res();return;}
     const u=new SpeechSynthesisUtterance(parts[i++]);if(v)u.voice=v;u.lang=v?.lang||'en-US';u.rate=1.03;
-    u.onend=next;u.onerror=()=>res();synth.speak(u);};
+    u.onend=next;u.onerror=e=>{speechBlocked(e.error);res();};keepUtt(u);synth.speak(u);};
   next();});}
 const VC_PAUSE_MS=3000;     // reply once your words haven't changed for this long
 const VC_MAX_TURN_MS=30000; // and never listen to one turn for longer than this
@@ -1387,8 +1405,9 @@ async function vcAsk(q){
     if(!voiceOn||!synth){setVcSt('speaking');return;}
     pending++;const u=new SpeechSynthesisUtterance(s);if(voice)u.voice=voice;u.lang=voice?.lang||'en-US';u.rate=1.03;
     u.onstart=()=>{if(turn===vcTurn){setVcSt('speaking');setMainState('speaking');}};
-    u.onend=u.onerror=()=>{pending--;check();};
-    synth.speak(u);};
+    u.onend=()=>{pending--;check();};
+    u.onerror=e=>{speechBlocked(e.error);pending--;check();};
+    keepUtt(u);synth.resume();synth.speak(u);};
   const flush=all=>{let m;
     while((m=buf.match(/^([\s\S]*?[.!?]+["')\]]*)\s+/))){say(m[1]);buf=buf.slice(m[0].length);}
     if(all&&buf.trim()){say(buf);buf='';}};
@@ -1433,7 +1452,7 @@ vcCanvas.style.cursor='pointer';
 function savedPhone(){try{return localStorage.getItem('swimplePhone')||'';}catch(_){return '';}}
 function savePhone(n){try{localStorage.setItem('swimplePhone',n);}catch(_){}}
 function vcResetTimer(){vcSecs=0;vcTimer.textContent='00:00';vcTimer.classList.remove('active');clearInterval(vcInt);vcInt=null;}
-function openCall(){if(vcOpen)return;vcOpen=true;vcMuted=false;$('vcMuteBtn').classList.remove('on');vcBd.classList.add('open');vcPop.classList.add('open');$('voiceFab').classList.add('active');vcDraw();startBrowserCall();}
+function openCall(){if(vcOpen)return;unlockSpeech();speechWarned=false;vcOpen=true;vcMuted=false;$('vcMuteBtn').classList.remove('on');vcBd.classList.add('open');vcPop.classList.add('open');$('voiceFab').classList.add('active');vcDraw();startBrowserCall();}
 async function startBrowserCall(){
   vcPop.classList.remove('phone');vcTurn++;vcStopRec();synth?.cancel();vcErrs=0;
   vcTr.innerHTML='';vcResetTimer();

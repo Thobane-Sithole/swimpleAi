@@ -1,11 +1,17 @@
 import Groq from 'groq-sdk';
 
-const client = new Groq({ apiKey: process.env.GROQ_API_KEY });
+// Optional high-quality voice. Without GROQ_API_KEY this answers 503 and the page
+// uses the browser's own voice instead (creating the client up front crashed the function).
+let client;
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
+  if (!process.env.GROQ_API_KEY) {
+    return res.status(503).json({ error: 'Server voice not configured (GROQ_API_KEY missing).' });
+  }
+  client ||= new Groq({ apiKey: process.env.GROQ_API_KEY });
 
   const { text, voice = 'autumn' } = req.body ?? {};
 

@@ -100,10 +100,15 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).send('Method not allowed');
   const params = req.body && typeof req.body === 'object' ? req.body : {};
 
+  const m = n => (n ? String(n).slice(0, 4) + '…' + String(n).slice(-2) : '-');
+  console.log('voice: webhook', params.Direction, params.CallStatus, 'from', m(params.From), 'to', m(params.To),
+    params.SpeechResult ? 'speech' : 'no-speech');
   if (!isFromTwilio(req, params)) {
+    console.log('voice: rejected, Twilio signature check failed');
     return res.status(403).send('Forbidden');
   }
   if (!callerAllowed(params)) {
+    console.log('voice: rejected, number not on allowlist');
     return send(res, say('Sorry, this line is private. Goodbye.') + '<Hangup/>');
   }
 

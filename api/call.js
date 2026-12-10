@@ -11,6 +11,9 @@
 //                            anyone could make your account call any number)
 import { normalizeNumber, isE164, allowedNumbers } from '../lib/phone.js';
 
+// Log every outcome (numbers masked) so a failed press can be diagnosed from Vercel logs.
+const mask = n => (n ? String(n).slice(0, 4) + '…' + String(n).slice(-2) : '(empty)');
+
 export default async function handler(req, res) {
   // GET tells phones which number to dial (the same number callers already use).
   if (req.method === 'GET') {
@@ -24,15 +27,18 @@ export default async function handler(req, res) {
   const token = process.env.TWILIO_AUTH_TOKEN;
   const from = normalizeNumber(process.env.TWILIO_PHONE_NUMBER);
   if (!sid || !token || !from) {
+    console.log('call: not configured', { sid: !!sid, token: !!token, from: !!from });
     return res.status(503).json({ error: 'Phone calls are not set up on the server yet.' });
   }
 
   const to = normalizeNumber(req.body?.to);
   if (!isE164(to)) {
+    console.log('call: rejected format', mask(to));
     return res.status(400).json({ error: 'Enter your number in international format, e.g. +27631234567.' });
   }
   const allowed = allowedNumbers();
   if (!allowed.length || !allowed.includes(to)) {
+    console.log('call: not on allowlist', mask(to), 'allowlist:', allowed.map(mask));
     return res.status(403).json({ error: "Swimple isn't allowed to call that number." });
   }
 
@@ -53,20 +59,25 @@ export default async function handler(req, res) {
   };
 
   try {
+    console.log('call: dialing', mask(to), 'from', mask(from));
     let { twilio, data } = await createCall({ To: to, From: from, Url: voiceUrl, Method: 'POST' });
+    console.log('call: attempt 1 (Url)', twilio.status, data?.code, data?.message);
     // Trial accounts may not pass their own Url (only Twilio's sample ones) but do
     // allow custom TwiML, so hand Twilio a <Redirect> to the same voice endpoint.
     if (!twilio.ok && /trial/i.test(data?.message || '')) {
       const twiml = `<Response><Redirect method="POST">${voiceUrl.replace(/&/g, '&amp;')}</Redirect></Response>`;
       ({ twilio, data } = await createCall({ To: to, From: from, Twiml: twiml }));
+      console.log('call: attempt 2 (Twiml)', twilio.status, data?.code, data?.message);
       if (!twilio.ok && /trial/i.test(data?.message || '')) {
         ({ twilio, data } = await createCall({ To: to, Twiml: twiml }));
+        console.log('call: attempt 3 (Twiml, no From)', twilio.status, data?.code, data?.message);
       }
     }
     if (!twilio.ok) {
       console.error('Twilio call error:', twilio.status, data?.code, data?.message);
       return res.status(502).json({ error: data?.message || `Twilio error ${twilio.status}` });
     }
+    console.log('call: created', data.sid, data.status);
     return res.status(200).json({ ok: true, status: data.status });
   } catch (err) {
     console.error('Twilio call error:', err?.message);

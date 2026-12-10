@@ -12,6 +12,12 @@
 import { normalizeNumber, isE164, allowedNumbers } from '../lib/phone.js';
 
 export default async function handler(req, res) {
+  // GET tells phones which number to dial (the same number callers already use).
+  if (req.method === 'GET') {
+    const dial = normalizeNumber(process.env.TWILIO_PHONE_NUMBER);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.status(200).json({ dial: isE164(dial) ? dial : null });
+  }
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
   const sid = process.env.TWILIO_ACCOUNT_SID;

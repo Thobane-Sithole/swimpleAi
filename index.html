@@ -80,6 +80,13 @@ button:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 .gbtn.on{color:var(--ac);background:var(--ag)}
 .hdr-new{display:flex;align-items:center;gap:5px;padding:6px 13px;border-radius:100px;font-size:12px;font-weight:600;background:rgba(255,255,255,0.07);color:var(--t2);box-shadow:inset 1px 1px 0 var(--lg-hi);transition:all .15s}
 .hdr-new:hover{color:var(--t1);background:rgba(255,255,255,0.13)}
+.hdr-call{display:flex;align-items:center;gap:6px;padding:6px 14px;border-radius:100px;font-size:12px;font-weight:700;background:linear-gradient(135deg,var(--ac),var(--ac2));color:#000;box-shadow:0 0 0 0 rgba(237,174,73,.5);animation:callPulse 2.6s ease-out infinite;transition:transform .15s}
+.hdr-call:hover{transform:translateY(-1px)}
+@keyframes callPulse{0%{box-shadow:0 0 0 0 rgba(237,174,73,.45)}70%{box-shadow:0 0 0 10px rgba(237,174,73,0)}100%{box-shadow:0 0 0 0 rgba(237,174,73,0)}}
+@media (prefers-reduced-motion:reduce){.hdr-call{animation:none}}
+.vc-dial{display:none;align-items:center;gap:6px;color:var(--ac);font-size:12px;font-weight:600;text-decoration:none;padding:2px}
+.vc-dial.show{display:inline-flex}
+.vc-pop.phone .vc-dial{display:none}
 
 /* ══ HOLOGRAM CHAT PANEL ══ */
 .holo{position:fixed;top:82px;right:20px;width:420px;height:calc(100vh - 102px);z-index:50;transition:transform .4s cubic-bezier(.16,1,.3,1),opacity .3s}
@@ -298,6 +305,10 @@ button:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
         <span class="mode-pill" id="modePill">Oracle</span>
       </div>
       <div class="hdr-r">
+        <button class="hdr-call" id="hdrCallBtn" title="Start a live voice call">
+          <i class="bi bi-telephone-fill"></i>
+          <span>Call</span>
+        </button>
         <button class="hdr-new" id="newBtn">
           <i class="bi bi-plus-lg"></i>
           <span>New chat</span>
@@ -406,6 +417,7 @@ button:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
     <button type="button" class="vc-link" id="vcInBrowser">Back to live call in the browser</button>
   </form>
   <button type="button" class="vc-link" id="vcToPhone">Call my phone instead</button>
+  <a class="vc-dial" id="vcDial" href="#"><i class="bi bi-telephone-forward-fill"></i> <span>Dial Swimple from this phone</span></a>
   <div class="vc-tr" id="vcTr"><div class="vtl ai"><span class="vw">Swimple:</span><span>Ask me anything — I'm listening.</span></div></div>
   <div class="vc-ctrls">
     <div class="vc-cbtn">
@@ -1452,6 +1464,11 @@ $('vcMuteBtn').addEventListener('click',()=>{vcMuted=!vcMuted;$('vcMuteBtn').cla
 $('vcSpkBtn').addEventListener('click',()=>{voiceOn=!voiceOn;$('vcSpkBtn').classList.toggle('on',voiceOn);voiceBtn.classList.toggle('on',voiceOn);if(!voiceOn)synth?.cancel();});
 $('micBtn').addEventListener('click',openCall);
 $('voiceFab').addEventListener('click',openCall);
+$('hdrCallBtn').addEventListener('click',openCall);
+/* On phones, also offer the phone's own dialer to Swimple's number (a normal call, no app needed). */
+(function(){const mobile=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&/Macintosh/.test(navigator.userAgent));if(!mobile)return;
+  fetch('/api/call').then(r=>r.ok?r.json():null).then(d=>{if(!d||!d.dial)return;const a=$('vcDial');a.href='tel:'+d.dial;a.classList.add('show');
+    a.addEventListener('click',()=>{if(vcOpen)closeCall();});}).catch(()=>{});})();
 document.addEventListener('keydown',e=>{
   if(!vcOpen)return;
   if(e.code==='Escape'){e.preventDefault();closeCall();}
